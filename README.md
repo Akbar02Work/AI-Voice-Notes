@@ -101,9 +101,9 @@ includes a debug-signed APK for arm64 Android devices, intended for portfolio ev
 
 Cloud mode uses a bring-your-own-key model. AI Voice Notes validates the key, discovers compatible models, and stores the selected transcription and summary models separately.
 
-Built by [Akbar Azizov](https://www.akbar02work.xyz) as a portfolio-focused Android project.
+Built by [Akbar Azizov](https://www.akbar02work.com) as a portfolio-focused Android project.
 
-[Read the AI Voice Notes case study →](https://www.akbar02work.xyz/projects/voicenotes)
+[Read the AI Voice Notes case study →](https://www.akbar02work.com/projects/voicenotes)
 
 The product film's [Remotion source and render instructions](media/promo-2026-10-v3/README.md)
 are included in this repository. Generated exports and dependencies are excluded.
