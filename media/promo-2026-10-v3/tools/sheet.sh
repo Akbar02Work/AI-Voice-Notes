@@ -18,5 +18,5 @@ rows=$(( (n + cols - 1) / cols ))
 W=$(( cols * (tw + 22) + 60 ))
 H=$(python3 -c "print(int(120 + $rows * ($tw / $aspect + 60)))")
 cd "$HERE/remotion"
-npx remotion still Sheet "$out" --frame=0 --width=$W --height=$H --props="{\"title\":\"$title\",\"cols\":$cols,\"thumbW\":$tw,\"aspect\":$aspect,\"items\":[${items%,}]}" "${B[@]}" --log=error
+npx remotion still Sheet "$out" --frame=0 --width=$W --height=$H --props="{\"title\":\"$title\",\"cols\":$cols,\"thumbW\":$tw,\"aspect\":$aspect,\"items\":[${items%,}]}" ${B[@]+"${B[@]}"} --log=error
 rm -f "$HERE/remotion/public/sheet/"*

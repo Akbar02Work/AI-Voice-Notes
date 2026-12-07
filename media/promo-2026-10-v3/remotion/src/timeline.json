@@ -1,6 +1,6 @@
 {
   "film": {
-    "durationSeconds": 23.5,
+    "durationSeconds": 28.0,
     "fps": 60,
     "skip9x16": 1.1
   },
@@ -11,8 +11,8 @@
   },
   "outroVoice": {
     "file": "brand-voice.wav",
-    "offset": 21.35,
-    "end": 23.1
+    "offset": 25.85,
+    "end": 27.6
   },
   "words": [
     {
@@ -22,7 +22,7 @@
       "knot": 1
     },
     {
-      "text": "um…",
+      "text": "um\u2026",
       "kind": "filler",
       "at": 0.9,
       "knot": 1
@@ -38,13 +38,13 @@
       "at": 2.48
     },
     {
-      "text": "to…",
+      "text": "to\u2026",
       "kind": "helper",
       "at": 2.62,
       "knot": 0.6
     },
     {
-      "text": "uh…",
+      "text": "uh\u2026",
       "kind": "filler",
       "at": 3.14,
       "knot": 1
@@ -66,7 +66,7 @@
       "at": 4.66
     },
     {
-      "text": "bread…",
+      "text": "bread\u2026",
       "kind": "keep",
       "at": 4.88,
       "to": "bread",
@@ -104,26 +104,31 @@
     "pill": 13.3,
     "type": 13.7,
     "match": 14.35,
-    "toIcon": 15.65,
-    "ring": 16.35,
-    "ringEnd": 17.45,
+    "toIcon": 20.9,
+    "ring": 21.1,
+    "ringEnd": 21.75,
     "sweeps": [
-      17.95,
-      18.65,
-      19.35,
-      20.05
+      22.45,
+      23.15,
+      23.85,
+      24.55
     ],
-    "mint": 20.85,
-    "snap": 21.15,
-    "endMove": 21.3,
-    "wordmark": 21.45,
+    "mint": 25.35,
+    "snap": 25.65,
+    "endMove": 25.8,
+    "wordmark": 25.95,
     "sweepDurs": [
       0.62,
       0.62,
       0.62,
       1.05
     ],
-    "ringClose": 16.95
+    "ringClose": 21.2,
+    "toChat": 15.65,
+    "ask": 16.35,
+    "answer": 17.0,
+    "seg": 18.8,
+    "toggle": 19.65
   },
   "captions": [
     {
@@ -136,19 +141,25 @@
       "id": "find",
       "text": "Find any thought.",
       "in": 13.0,
-      "out": 15.5
+      "out": 15.45
+    },
+    {
+      "id": "chat",
+      "text": "Chat with your notes.",
+      "in": 15.95,
+      "out": 18.45
     },
     {
       "id": "offline",
       "text": "Cloud AI or fully offline.",
-      "in": 15.9,
-      "out": 17.6
+      "in": 18.75,
+      "out": 20.6
     },
     {
       "id": "colors",
       "text": "In your colors.",
-      "in": 18.0,
-      "out": 20.45
+      "in": 22.5,
+      "out": 24.95
     }
   ]
 }

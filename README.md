@@ -13,7 +13,7 @@ The project focuses on a polished recording flow, recoverable failure states, se
 
 Say it messy. AI cleans it up.
 
-https://github.com/user-attachments/assets/3c361232-3aad-45fd-8e88-fb8d1a759c5a
+https://github.com/user-attachments/assets/a18a67f3-7fea-4fe2-8bac-fbb46ade8d16
 
 ## Download
 

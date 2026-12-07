@@ -1,11 +1,36 @@
 # AI Voice Notes — "Say it messy" promo, v3 (2026-10)
 
+## 2026-12 rebuild (current design)
+
+Same script, voice and score cues; picture rebuilt around the redesigned app.
+
+- Palette from `app/.../ui/theme/Theme.kt`: raspberry `#C52C5E`, warm `#FFF9F3` / `#1A1217`
+  pages, `surfaceContainer` cards, `primary` accents. "In your colors" uses the app's accent
+  presets (Blue, Gold, Teal) through the same formula as `seededColorScheme()`.
+- Voice: a recorder timeline of capsule bars (peak envelope per slice) grows out of a dotted
+  rail behind a playhead. Hesitations are recorded in muted ink and the filler words stammer
+  in; at the clean-up the filler slices fall with their words, helper slices fade, the kept
+  slices close ranks and fly into the note's play button.
+- The note is the app's card (title, preview, "Just now · 0:07", round play button); it moves
+  to the top of the list, search highlights "milk".
+- Finale = the app's launch reveal played backwards: the screen folds into a circle that
+  becomes the launcher disc; title and preview become the icon's two lines, the play button
+  becomes the microphone. Colours: the swatch row from the colour sheet, each tap spreads a
+  world from that swatch. The snap twinkles the sparkle before the lockup.
+- 28 s (9:16 cut 26.9 s). The list now has an imported file ("Podcast clip · Imported · 4:12").
+  "Chat with your notes." (15.65): the Groceries card shrinks into a context chip, a question
+  is sent, the AI answers from the note. "Cloud AI or fully offline." (18.8): a Cloud | Offline
+  switch under the chat flips to Offline, the status line changes from "Runs on cloud models"
+  to "Runs on your phone, no internet". The fold (20.9) maps question and answer to the icon's
+  two lines, the chip's mic to the mic, the AI avatar's sparkle to the sparkle.
+- Grain is static (fixed seed): per-frame grain cost ~25 MB of bitrate; films are now < 10 MB.
+
 ## Website export (9:19)
 
 `./render.sh website` renders additional dark/light 1080×2280 films and posters for
 the portfolio's 9:19 cards. The original 9:16 foreground is centred on the taller
 canvas without scaling or cropping; radial palette sweeps and grain cover the full
-canvas. Duration and audio match the 22.4 s vertical cut. Poster: 8.3 s in the cut
+canvas. Duration and audio match the 26.9 s vertical cut. Poster: 8.3 s in the cut
 (9.4 s film time), the tangled sentence under "AI cleans it up."
 
 The 16:9 and 9:16 exports keep their original dimensions and layout.

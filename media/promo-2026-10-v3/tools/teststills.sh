@@ -10,7 +10,7 @@ cd "$HERE/remotion"
 files=()
 for t in "$@"; do
   f="$dir/$comp-$(printf %05.2f "$t").png"
-  npx remotion still "$comp" "$f" --frame="$(python3 -c "print(round($t*60))")" "${B[@]}" --log=error --scale="$scale"
+  npx remotion still "$comp" "$f" --frame="$(python3 -c "print(round($t*60))")" ${B[@]+"${B[@]}"} --log=error --scale="$scale"
   files+=("$f")
 done
 case "$comp" in *16x9*) a=1.7778; tw=${TW:-900} ;; *) a=0.5625; tw=${TW:-330} ;; esac
