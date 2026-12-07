@@ -13,9 +13,12 @@ Harmony (calm, unresolved while the thought is messy, resolving when the note ap
   9.05    fillers fall: four soft descending plinks; filtered riser while the line untangles
   11.0    Cmaj9 bloom + bell as the line splits into the five bars; title letters tick
   13.7    four key taps ("milk"), chime on the match
-  15.65   air whoosh, ring draws on a rising shimmer (Fmaj9)
-  17.95   one chord per colour world: Am9, Fmaj7#11, G6sus, back home to Cmaj9
-  21.15   the mint arc clicks into place; final Cmaj9 bell chord, tail to silence
+  15.65   the note opens as a chat (Fmaj9): a pop as the question is sent, a bell and soft
+          ticks as the answer streams in (Dm9)
+  18.8    Cloud | Offline appears (Em7sus); a click and a bright bell when it flips offline
+  20.9    air whoosh as the chat folds into the icon, which draws on a rising shimmer (Fmaj9)
+  22.45   one chord per colour world: Am9, Fmaj7#11, G6sus, back home to Cmaj9
+  25.65   the mark settles with a click; final Cmaj9 bell chord, tail to silence
 """
 
 import json
@@ -74,7 +77,10 @@ CHORDS = [  # (start time, notes)
     (7.6, ["E3", "G3", "B3", "D4", "A4"]),
     (11.0, ["C3", "G3", "B3", "D4", "E4"]),
     (13.1, ["A2", "E3", "B3", "C4", "G4"]),
-    (15.65, ["F2", "C3", "A3", "E4", "G4"]),
+    (T["toChat"], ["F2", "C3", "A3", "E4", "G4"]),
+    (T["answer"], ["D3", "A3", "C4", "E4", "G4"]),
+    (T["seg"], ["E3", "B3", "D4", "G4", "A4"]),
+    (T["toIcon"], ["F2", "C3", "A3", "E4", "G4"]),
     (T["sweeps"][0], ["A2", "E3", "G3", "B3", "C4"]),
     (T["sweeps"][1], ["F2", "C3", "E3", "A3", "B3"]),
     (T["sweeps"][2], ["G2", "D3", "E3", "A3", "C4"]),
@@ -233,6 +239,20 @@ for i in range(1, 5):  # m-i-l-k
     key(T["type"] + 0.125 * i - 0.01, 0.14, 0.12 * (i - 2))
 bell(T["match"], hz("E6"), 0.1, 0.25, 1.6)
 bell(T["match"] + 0.07, hz("B6"), 0.06, 0.35, 1.4)
+
+# chat with the note
+noise_swell(T["toChat"], 0.7, 0.06, 500, 2600, 0.1, 1.4)
+plink(T["ask"] + 0.03, hz("G5"), 0.12, 0.3)  # question sent
+bell(T["answer"] + 0.05, hz("A5"), 0.06, -0.25, 1.6)
+bell(T["answer"] + 0.12, hz("E6"), 0.035, -0.1, 1.4)
+for i in range(8):  # answer streams in word by word
+    tick(T["answer"] + 0.72 + 0.085 * i, 0.022, -0.3 + 0.06 * i, 4200)
+
+# Cloud | Offline
+noise_swell(T["seg"] - 0.05, 0.5, 0.045, 700, 2200, 0.0, 1.3)
+click(T["toggle"], 0.12)
+bell(T["toggle"] + 0.03, hz("D6"), 0.07, 0.2, 1.8)
+bell(T["toggle"] + 0.1, hz("A6"), 0.04, 0.3, 1.5)
 
 noise_swell(T["toIcon"], 0.9, 0.09, 400, 3000, -0.1, 1.4)
 glide(T["ring"], T["ringEnd"] - T["ring"] + 0.15, hz("A4"), hz("A5"), 0.035, 0.1)
