@@ -24,8 +24,8 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Run unit tests and compile instrumentation tests
-      run: ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin
+    - name: Run unit tests (incl. Room migrations via Robolectric)
+      run: ./gradlew testDebugUnitTest
 
     - name: Build debug APK
       run: ./gradlew assembleDebug

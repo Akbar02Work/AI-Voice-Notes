@@ -14,7 +14,13 @@ OUT="$HERE/out"
 FFDIR="${FFMPEG_DIR:-$HERE/remotion/node_modules/@remotion/compositor-darwin-arm64}"
 FF() { if [[ -x "$FFDIR/ffmpeg" ]]; then DYLD_LIBRARY_PATH="$FFDIR" "$FFDIR/ffmpeg" "$@"; else ffmpeg "$@"; fi; }
 FFPROBE() { if [[ -x "$FFDIR/ffprobe" ]]; then DYLD_LIBRARY_PATH="$FFDIR" "$FFDIR/ffprobe" "$@"; else ffprobe "$@"; fi; }
-VIDEO=(--codec=h264 --crf=11 --x264-preset=slow --image-format=png --pixel-format=yuv420p --color-space=bt709 --audio-codec=aac --audio-bitrate=192k)
+# Quality first, at the native 1080p sizes (1920x1080, 1080x1920, 1080x2280): crf 8,
+# H.264 High, 320 kbps AAC. SCALE / WEB_SCALE (e.g. 2 for 4K) and CRF can be overridden.
+SCALE="${SCALE:-1}"
+WEB_SCALE="${WEB_SCALE:-1}"
+CRF="${CRF:-8}"
+ENC=(--codec=h264 --crf="$CRF" --x264-preset=slow --image-format=png --pixel-format=yuv420p --color-space=bt709 --audio-codec=aac --audio-bitrate=320k)
+VIDEO=("${ENC[@]}" --scale="$SCALE")
 case "${2:-both}" in dark) MODES=(dark) ;; light) MODES=(light) ;; both) MODES=(dark light) ;; *) echo "unknown mode" >&2; exit 2 ;; esac
 cap() { [[ $1 == dark ]] && echo Dark || echo Light; }
 cd "$HERE/remotion"
@@ -22,7 +28,7 @@ mkdir -p "$OUT/stills" "$OUT/review" "$OUT/proof" "$OUT/master"
 f() { python3 -c "print(round($1*60))"; }
 SKIP916=1.1 # the 9:16 cut starts 1.1 s into the film (on the voice)
 # still COMP FILM_TIME OUT — film time is converted to the composition's own frame
-still() { local t="$2"; [[ $1 == *9x16* ]] && t=$(python3 -c "print(max(0,$2-$SKIP916))"); npx remotion still "$1" "$3" --frame="$(f "$t")" ${B[@]+"${B[@]}"} --log=error; }
+still() { local t="$2"; [[ $1 == *9x16* ]] && t=$(python3 -c "print(max(0,$2-$SKIP916))"); npx remotion still "$1" "$3" --frame="$(f "$t")" "${@:4}" ${B[@]+"${B[@]}"} --log=error; }
 
 typecheck() { npx tsc --noEmit -p .; }
 audio() { python3 -I "$HERE/audio/generate_audio.py"; }
@@ -47,8 +53,8 @@ film() {
 website() {
   # Native 9:19 canvas for the portfolio gallery, with the 9:16 foreground centred.
   for m in "${MODES[@]}"; do
-    npx remotion render "Film9x19$(cap "$m")" "$OUT/ai-voice-notes-v3-$m-9x19.mp4" "${VIDEO[@]}" --concurrency=4 ${B[@]+"${B[@]}"} --log=error
-    npx remotion still "Stills9x19$(cap "$m")" "$OUT/ai-voice-notes-v3-$m-9x19-poster.png" --frame="$(f 8.3)" ${B[@]+"${B[@]}"} --log=error
+    npx remotion render "Film9x19$(cap "$m")" "$OUT/ai-voice-notes-v3-$m-9x19.mp4" "${ENC[@]}" --scale="$WEB_SCALE" --concurrency=4 ${B[@]+"${B[@]}"} --log=error
+    npx remotion still "Stills9x19$(cap "$m")" "$OUT/ai-voice-notes-v3-$m-9x19-poster.png" --frame="$(f 8.3)" --scale="$WEB_SCALE" ${B[@]+"${B[@]}"} --log=error
     echo "Rendered website 9:19: $m"
   done
 }
@@ -60,7 +66,7 @@ master() {
 }
 posters() {
   # Poster = 11.80 s: the clean note, "AI cleans it up."
-  for m in "${MODES[@]}"; do for fmt in 16x9 9x16; do still "Stills$fmt$(cap "$m")" 11.80 "$OUT/ai-voice-notes-v3-$m-$fmt-poster.png"; done; done
+  for m in "${MODES[@]}"; do for fmt in 16x9 9x16; do still "Stills$fmt$(cap "$m")" 11.80 "$OUT/ai-voice-notes-v3-$m-$fmt-poster.png" --scale="$SCALE"; done; done
 }
 SHEET_TIMES=(0.40 2.60 5.40 8.40 9.40 10.10 10.70 11.40 12.40 13.30 14.60 17.10 18.40 20.30 21.30 23.40)
 sheets() {

@@ -23,7 +23,11 @@ Same script, voice and score cues; picture rebuilt around the redesigned app.
   switch under the chat flips to Offline, the status line changes from "Runs on cloud models"
   to "Runs on your phone, no internet". The fold (20.9) maps question and answer to the icon's
   two lines, the chip's mic to the mic, the AI avatar's sparkle to the sparkle.
-- Grain is static (fixed seed): per-frame grain cost ~25 MB of bitrate; films are now < 10 MB.
+- Grain is static (fixed seed): per-frame grain cost ~25 MB of bitrate.
+- Quality first, at 1080p: 1920x1080, 1080x1920 and the 9:19 web film at 1080x2280; crf 8,
+  H.264 High, 4:2:0, 320 kbps AAC. `SCALE=2 ./render.sh film` gives 4K if ever needed.
+  The README copy is the dark 16:9 at 1080p, kept under GitHub's 10 MB attachment limit; an
+  attachment only becomes public once it appears in a published post (e.g. a PR description).
 
 ## Website export (9:19)
 

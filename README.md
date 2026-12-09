@@ -5,9 +5,9 @@
 [![Android](https://img.shields.io/badge/Android-7%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-AI Voice Notes is a native Android app that turns short recordings into searchable notes with a transcription, title, summary, and playable audio. Processing can use Gemini, OpenAI, Groq, or a fully on-device Russian speech-to-text model.
+AI Voice Notes is a native Android app that turns short recordings into searchable notes with a transcription, title, summary, and playable audio. Processing runs fully on device (Russian and English speech-to-text plus a local summary model), with an optional Cloud Premium mode in development.
 
-The project focuses on a polished recording flow, recoverable failure states, secure bring-your-own-key storage, and offline inference that does not treat arbitrary model files as interchangeable.
+The project focuses on a polished recording flow, recoverable failure states, and offline inference that does not treat arbitrary model files as interchangeable.
 
 ## Product film
 
@@ -82,24 +82,21 @@ includes a debug-signed APK for arm64 Android devices, intended for portfolio ev
 
 - One-tap AAC recording with clear recording, processing, draft, failure, and retry states
 - AI transcription plus generated titles and summaries
-- Gemini, OpenAI, and Groq with API-key validation and compatible model discovery
-- Russian offline speech-to-text powered by sherpa-onnx and INT8 Zipformer models
+- Four downloadable offline profiles for Russian and English, with Fast and Recommended options powered by sherpa-onnx
+- On-device Qwen2.5 GGUF summaries with an extractive fallback
 - Resumable model downloads with size checks, SHA-256 verification, and atomic activation
-- Persistent Room storage with pinned notes and playable original audio
-- API keys stored with Android encrypted preferences and excluded from backup
+- Local Room storage with pinned notes, a recoverable trash, and playable original audio
 - English and Russian localization
-- Material 3 UI with dynamic color and light, dark, and system themes
+- Material 3 appearance settings adapted from Lumingo, including system, light, dark, AMOLED, and custom colors
 
 ## Processing modes
 
 | Mode | Transcription | Title and summary | Network |
 | --- | --- | --- | --- |
-| Gemini | Multimodal `generateContent` | Gemini model selected by the user | Required |
-| OpenAI | Audio transcription endpoint | Chat completions | Required |
-| Groq | OpenAI-compatible Whisper | OpenAI-compatible chat | Required |
-| On device | sherpa-onnx Zipformer | Extractive local processing | Not required after download |
+| On device (free) | sherpa-onnx, with Fast and Recommended profiles for Russian and English | Qwen2.5 GGUF with an extractive fallback | Model download only |
+| Cloud Premium (in development) | Server-selected speech-to-text | Server-selected AI model | Required |
 
-Cloud mode uses a bring-your-own-key model. AI Voice Notes validates the key, discovers compatible models, and stores the selected transcription and summary models separately.
+Cloud Premium uses a separate backend that verifies Google Play purchases, tracks minute quotas, and calls AI providers with server-managed credentials. The Android client supports debug testing of cloud processing. Google Play Billing and the purchase UI are planned for a later phase.
 
 Built by [Akbar Azizov](https://www.akbar02work.com) as a portfolio-focused Android project.
 
