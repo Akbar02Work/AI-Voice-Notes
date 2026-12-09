@@ -38,3 +38,6 @@ local.properties
 # Local agent notes and tooling (handoffs, device refs)
 .agent/
 .agents/
+
+# Release signing secrets
+keystore.properties

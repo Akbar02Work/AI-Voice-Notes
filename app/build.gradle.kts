@@ -21,12 +21,24 @@ fun buildConfigStringLiteral(raw: String): String =
 val configuredCloudApiBaseUrl: String =
     localProperties.getProperty("cloud.api.base.url")?.trim().orEmpty()
 
+// Release signing comes from keystore.properties in the project root (git-ignored).
+// Without that file the release build stays unsigned, so CI and forks still build.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+val hasReleaseSigning: Boolean =
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        .all { !keystoreProperties.getProperty(it).isNullOrBlank() }
+
 android {
     namespace = "com.example.voicenotes"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.voicenotes"
+        applicationId = "com.akbar02work.voicenotes"
         minSdk = 24
         targetSdk = 36
         versionCode = 2
@@ -38,6 +50,16 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
 
     buildTypes {
         debug {
@@ -45,6 +67,9 @@ android {
             buildConfigField("String", "CLOUD_API_BASE_URL", buildConfigStringLiteral(debugCloudUrl))
         }
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             buildConfigField("String", "CLOUD_API_BASE_URL", buildConfigStringLiteral(configuredCloudApiBaseUrl))
             // R8 shrinks and optimizes Compose/Kotlin code: faster cold start and scrolling.
             isMinifyEnabled = true
