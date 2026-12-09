@@ -34,3 +34,7 @@ local.properties
 
 # VSCode
 .vscode/
+
+# Local agent notes and tooling (handoffs, device refs)
+.agent/
+.agents/
