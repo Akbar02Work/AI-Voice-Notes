@@ -41,3 +41,6 @@ local.properties
 
 # Release signing secrets
 keystore.properties
+
+# Android Studio signed build output
+/app/release/
