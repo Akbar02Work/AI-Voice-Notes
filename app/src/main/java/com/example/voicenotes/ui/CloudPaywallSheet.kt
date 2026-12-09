@@ -43,6 +43,7 @@ import com.example.voicenotes.billing.SubscriptionPeriod
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
 import com.example.voicenotes.util.ErrorHandler
+import com.example.voicenotes.util.openExternalUrl
 
 /**
  * Cloud Premium paywall. Prices and the free trial come from Google Play; nothing is
@@ -209,6 +210,22 @@ fun CloudPaywallSheet(
                     },
                     textAlign = TextAlign.Center
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val privacyUrl = stringResource(R.string.legal_privacy_url)
+                val termsUrl = stringResource(R.string.legal_terms_url)
+                TextButton(onClick = { openExternalUrl(context, privacyUrl) }) {
+                    Text(stringResource(R.string.paywall_privacy_link), style = MaterialTheme.typography.labelMedium)
+                }
+                Text("·", color = cs.onSurfaceVariant)
+                TextButton(onClick = { openExternalUrl(context, termsUrl) }) {
+                    Text(stringResource(R.string.paywall_terms_link), style = MaterialTheme.typography.labelMedium)
+                }
             }
 
             Row(

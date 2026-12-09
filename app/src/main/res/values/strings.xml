@@ -285,8 +285,8 @@
         <item quantity="other">about %d minutes left</item>
     </plurals>
     <string name="offline_best_for_device">Best for this phone</string>
-    <string name="settings_privacy_title">Private by design</string>
-    <string name="settings_privacy_body">Recordings, transcripts and summaries are processed and stored only on this device.</string>
+    <string name="settings_privacy_title">Privacy</string>
+    <string name="settings_privacy_body">On device, recordings, transcripts and summaries never leave your phone. With Cloud AI, recordings are sent for processing and are not kept on the server. Tap to read the privacy policy.</string>
     <string name="settings_licenses_title">Open-source licenses</string>
     <string name="settings_licenses_subtitle">Models and libraries used by the app</string>
     <string name="licenses_models_heading">On-device models</string>
@@ -323,4 +323,12 @@
     <string name="paywall_status_billing_failed">Google Play could not complete the purchase. Try again.</string>
     <string name="paywall_status_activation_failed">Payment received, but Cloud AI could not be activated yet: %1$s It will retry automatically on next launch, or tap Restore purchase.</string>
     <string name="settings_cloud_manage_subscription">Manage subscription</string>
+
+    <!-- Legal -->
+    <string name="settings_terms_title">Terms of use</string>
+    <string name="settings_terms_subtitle">Subscription and usage terms</string>
+    <string name="paywall_privacy_link">Privacy policy</string>
+    <string name="paywall_terms_link">Terms of use</string>
+    <string name="legal_privacy_url">https://www.akbar02work.com/legal/voicenotes/privacy.html</string>
+    <string name="legal_terms_url">https://www.akbar02work.com/legal/voicenotes/terms.html</string>
 </resources>

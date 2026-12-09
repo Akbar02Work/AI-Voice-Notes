@@ -291,8 +291,8 @@
         <item quantity="other">осталось ≈%d мин</item>
     </plurals>
     <string name="offline_best_for_device">Лучший для этого телефона</string>
-    <string name="settings_privacy_title">Приватность</string>
-    <string name="settings_privacy_body">Записи, расшифровки и краткие содержания обрабатываются и хранятся только на этом устройстве.</string>
+    <string name="settings_privacy_title">Конфиденциальность</string>
+    <string name="settings_privacy_body">При обработке на телефоне записи, расшифровки и краткие содержания не покидают устройство. В облачном режиме записи отправляются на обработку и не хранятся на сервере. Нажмите, чтобы прочитать политику конфиденциальности.</string>
     <string name="settings_licenses_title">Лицензии открытого ПО</string>
     <string name="settings_licenses_subtitle">Модели и библиотеки в приложении</string>
     <string name="licenses_models_heading">Модели на устройстве</string>
@@ -329,4 +329,12 @@
     <string name="paywall_status_billing_failed">Google Play не смог завершить покупку. Попробуйте ещё раз.</string>
     <string name="paywall_status_activation_failed">Оплата прошла, но подключить облако пока не удалось: %1$s Приложение повторит попытку при следующем запуске, или нажмите «Восстановить покупку».</string>
     <string name="settings_cloud_manage_subscription">Управление подпиской</string>
+
+    <!-- Legal -->
+    <string name="settings_terms_title">Условия использования</string>
+    <string name="settings_terms_subtitle">Условия подписки и использования</string>
+    <string name="paywall_privacy_link">Политика конфиденциальности</string>
+    <string name="paywall_terms_link">Условия использования</string>
+    <string name="legal_privacy_url">https://www.akbar02work.com/legal/voicenotes/privacy-ru.html</string>
+    <string name="legal_terms_url">https://www.akbar02work.com/legal/voicenotes/terms-ru.html</string>
 </resources>

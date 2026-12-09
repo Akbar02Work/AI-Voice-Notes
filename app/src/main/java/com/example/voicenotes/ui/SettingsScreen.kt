@@ -1,9 +1,6 @@
 package com.example.voicenotes.ui
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
@@ -24,6 +21,7 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
@@ -66,6 +64,7 @@ import com.example.voicenotes.network.CloudQuotaSnapshot
 import com.example.voicenotes.ui.theme.isDynamicColorSupported
 import com.example.voicenotes.ui.theme.spacing
 import com.example.voicenotes.util.ErrorHandler
+import com.example.voicenotes.util.openExternalUrl
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -335,7 +334,25 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                             )
                         },
                         leadingContent = { Icon(Icons.Outlined.Lock, null) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(role = Role.Button) {
+                            openExternalUrl(context, context.getString(R.string.legal_privacy_url))
+                        }
+                    )
+                    SettingsListDivider()
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_terms_title)) },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(R.string.settings_terms_subtitle),
+                                color = cs.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Gavel, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(role = Role.Button) {
+                            openExternalUrl(context, context.getString(R.string.legal_terms_url))
+                        }
                     )
                     SettingsListDivider()
                     ListItem(
@@ -776,15 +793,11 @@ private fun ActiveCloudModeCard(
 
 /** Opens this app's subscription in Google Play, where the user can cancel or change it. */
 private fun openPlaySubscriptions(context: Context) {
-    val uri = Uri.parse(
+    openExternalUrl(
+        context,
         "https://play.google.com/store/account/subscriptions" +
             "?sku=${SubscriptionCatalog.PRODUCT_ID}&package=${context.packageName}"
     )
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-    } catch (_: ActivityNotFoundException) {
-        // No browser or Play Store installed: nothing sensible to open.
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
