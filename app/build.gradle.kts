@@ -1,20 +1,34 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
 }
 
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use(::load)
+    }
+}
+
+fun buildConfigStringLiteral(raw: String): String =
+    "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val configuredCloudApiBaseUrl: String =
+    localProperties.getProperty("cloud.api.base.url")?.trim().orEmpty()
+
 android {
     namespace = "com.example.voicenotes"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.voicenotes"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 2
         versionName = "1.0.1"
 
@@ -26,8 +40,15 @@ android {
 
 
     buildTypes {
+        debug {
+            val debugCloudUrl = configuredCloudApiBaseUrl.ifEmpty { "http://127.0.0.1:8000" }
+            buildConfigField("String", "CLOUD_API_BASE_URL", buildConfigStringLiteral(debugCloudUrl))
+        }
         release {
-            isMinifyEnabled = false
+            buildConfigField("String", "CLOUD_API_BASE_URL", buildConfigStringLiteral(configuredCloudApiBaseUrl))
+            // R8 shrinks and optimizes Compose/Kotlin code: faster cold start and scrolling.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -45,6 +66,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
     }
     packaging {
         jniLibs {
@@ -65,8 +91,10 @@ android {
 dependencies {
     // AndroidX Core
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     
@@ -74,7 +102,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation("androidx.compose.material:material-icons-extended")
     
@@ -86,9 +113,7 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
     
-    // Network
-    implementation(libs.retrofit.core)
-    implementation(libs.retrofit.kotlinx.serialization)
+    // Network & JSON
     implementation(libs.okhttp.core)
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
@@ -104,33 +129,19 @@ dependencies {
     // Reliable on-device model downloads + native ONNX inference
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.sherpa.onnx)
+    implementation(libs.llama.android)
     implementation(libs.commons.compress)
-    
-    // Security - Encrypted SharedPreferences
-    implementation(libs.security.crypto)
     
     // Testing
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
-    testImplementation(libs.turbine)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.hilt.testing)
-    kspTest(libs.hilt.compiler)
-    
-    // Android Testing
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.test.core.ktx)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.mockk.android)
-    androidTestImplementation(libs.hilt.testing)
-    androidTestImplementation(libs.room.testing)
-    kspAndroidTest(libs.hilt.compiler)
-    
+    // Robolectric runs the Room migration test on the JVM (no emulator needed)
+    testImplementation(libs.androidx.test.core.ktx)
+    testImplementation(libs.robolectric)
+
     // Debug
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }

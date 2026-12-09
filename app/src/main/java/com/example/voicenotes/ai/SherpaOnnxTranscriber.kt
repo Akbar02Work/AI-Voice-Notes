@@ -1,79 +1,199 @@
 package com.example.voicenotes.ai
 
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.k2fsa.sherpa.onnx.*
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.min
 
 @Singleton
-class SherpaOnnxTranscriber @Inject constructor(
-    private val audioDecoder: AndroidAudioDecoder
-) {
-    suspend fun transcribe(audioFile: File, installedModel: InstalledLocalModel): String =
+class SherpaOnnxTranscriber @Inject constructor(private val audioDecoder: AndroidAudioDecoder) {
+    private val mutex = Mutex()
+    private var cachedKey: Pair<String, String>? = null
+    private var cachedRecognizer: OfflineRecognizer? = null
+
+    suspend fun transcribe(audioFile: File, installedModel: InstalledLocalModel): String = mutex.withLock {
         withContext(Dispatchers.Default) {
             try {
-                val text = transcribeOffline(audioFile, installedModel).trim()
-                if (text.isBlank()) {
-                    throw LocalInferenceException("No speech was recognized in the recording")
+                val recognizer = getOrLoadRecognizerLocked(installedModel)
+                val context = coroutineContext
+                // Offline transducers encode the whole stream at once, so cost and memory grow
+                // super-linearly with length. Decode in short segments cut at pauses instead.
+                val parts = mutableListOf<String>()
+                val segmenter = PcmSegmenter { pcm, sr ->
+                    context.ensureActive()
+                    recognize(recognizer) { stream -> stream.acceptWaveform(pcm, sr) }
+                        .takeIf { it.isNotEmpty() }
+                        ?.let(parts::add)
                 }
+                audioDecoder.decode(audioFile) { samples, sampleRate ->
+                    context.ensureActive()
+                    segmenter.append(samples, sampleRate)
+                }
+                segmenter.flush()
+                val text = parts.joinToString(" ")
+                if (text.isBlank()) throw LocalInferenceException("No speech was recognized in the recording")
                 text
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: LocalInferenceException) {
                 throw error
             } catch (error: Exception) {
-                throw LocalInferenceException(
-                    "Offline transcription failed",
-                    error
-                )
+                throw LocalInferenceException("Offline transcription failed", error)
             }
-        }
-
-    private fun transcribeOffline(
-        audioFile: File,
-        installedModel: InstalledLocalModel
-    ): String {
-        val directory = installedModel.directory
-        val recognizer = OfflineRecognizer(
-            assetManager = null,
-            config = OfflineRecognizerConfig(
-                featConfig = featureConfig(),
-                modelConfig = OfflineModelConfig(
-                    transducer = OfflineTransducerModelConfig(
-                        encoder = File(directory, "encoder.int8.onnx").absolutePath,
-                        decoder = File(directory, "decoder.onnx").absolutePath,
-                        joiner = File(directory, "joiner.int8.onnx").absolutePath
-                    ),
-                    tokens = File(directory, "tokens.txt").absolutePath,
-                    numThreads = inferenceThreads(),
-                    provider = "cpu"
-                ),
-                decodingMethod = "greedy_search"
-            )
-        )
-        val stream = recognizer.createStream()
-        return try {
-            audioDecoder.decode(audioFile) { samples, sampleRate ->
-                stream.acceptWaveform(samples, sampleRate)
-            }
-            recognizer.decode(stream)
-            recognizer.getResult(stream).text
-        } finally {
-            stream.release()
-            recognizer.release()
         }
     }
 
-    private fun featureConfig() = FeatureConfig(
-        sampleRate = 16_000,
-        featureDim = 80,
-        dither = 0f
-    )
+    private inline fun recognize(recognizer: OfflineRecognizer, feed: (OfflineStream) -> Unit): String {
+        val stream = recognizer.createStream()
+        try {
+            feed(stream)
+            recognizer.decode(stream)
+            return recognizer.getResult(stream).text.trim()
+        } finally {
+            stream.release()
+        }
+    }
 
-    private fun inferenceThreads(): Int =
-        Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+    suspend fun evict(artifactId: String? = null) = mutex.withLock {
+        evictLocked(artifactId)
+    }
+
+    private fun evictLocked(artifactId: String? = null) {
+        if (artifactId == null || cachedKey?.first == artifactId) {
+            runCatching { cachedRecognizer?.release() }
+            cachedRecognizer = null
+            cachedKey = null
+        }
+    }
+
+    private fun getOrLoadRecognizerLocked(installedModel: InstalledLocalModel): OfflineRecognizer {
+        val asr = installedModel.asrArtifact
+        val key = asr.id to asr.revision
+        cachedRecognizer?.takeIf { cachedKey == key }?.let { return it }
+        evictLocked()
+        val numThreads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        val config = buildOfflineRecognizerConfig(asr, installedModel.asrDirectory, numThreads)
+        return OfflineRecognizer(assetManager = null, config = config).also {
+            cachedKey = key
+            cachedRecognizer = it
+        }
+    }
+}
+
+internal fun buildOfflineRecognizerConfig(
+    asrArtifact: LocalModelArtifact,
+    asrDirectory: File,
+    numThreads: Int
+): OfflineRecognizerConfig {
+    val cfg = asrArtifact.asrConfig
+        ?: throw LocalInferenceException("Missing ASR runtime config for ${asrArtifact.id}")
+    val tokensPath = File(asrDirectory, cfg.tokensFile).absolutePath
+
+    val modelConfig = when (cfg.architecture) {
+        AsrArchitecture.ZIPFORMER_TRANSDUCER -> OfflineModelConfig(
+            transducer = OfflineTransducerModelConfig(
+                encoder = File(asrDirectory, requireNotNull(cfg.encoderFile)).absolutePath,
+                decoder = File(asrDirectory, requireNotNull(cfg.decoderFile)).absolutePath,
+                joiner = File(asrDirectory, requireNotNull(cfg.joinerFile)).absolutePath
+            ),
+            tokens = tokensPath,
+            numThreads = numThreads,
+            provider = "cpu"
+        )
+        AsrArchitecture.NEMO_TRANSDUCER -> OfflineModelConfig(
+            transducer = OfflineTransducerModelConfig(
+                encoder = File(asrDirectory, requireNotNull(cfg.encoderFile)).absolutePath,
+                decoder = File(asrDirectory, requireNotNull(cfg.decoderFile)).absolutePath,
+                joiner = File(asrDirectory, requireNotNull(cfg.joinerFile)).absolutePath
+            ),
+            tokens = tokensPath,
+            modelType = cfg.modelType.ifBlank { "nemo_transducer" },
+            numThreads = numThreads,
+            provider = "cpu"
+        )
+    }
+
+    return OfflineRecognizerConfig(
+        featConfig = FeatureConfig(
+            sampleRate = cfg.sampleRate,
+            featureDim = cfg.featureDim,
+            dither = 0f
+        ),
+        modelConfig = modelConfig,
+        decodingMethod = "greedy_search"
+    )
+}
+
+/**
+ * Splits a decoded PCM stream into segments of at most [maxSeconds], cutting at the quietest
+ * [WINDOW_MS] window between [minSeconds] and [maxSeconds] (usually a pause between words).
+ * A change of sample rate always ends the current segment. Memory stays bounded by one segment.
+ */
+internal class PcmSegmenter(
+    private val minSeconds: Int = 15,
+    private val maxSeconds: Int = 30,
+    private val onSegment: (FloatArray, Int) -> Unit
+) {
+    private var sampleRate = 0
+    private var buffer = FloatArray(0)
+    private var size = 0
+
+    fun append(samples: FloatArray, rate: Int) {
+        if (samples.isEmpty() || rate <= 0) return
+        if (sampleRate != 0 && sampleRate != rate) flush()
+        sampleRate = rate
+        val maxSamples = rate * maxSeconds
+        var offset = 0
+        while (offset < samples.size) {
+            val take = min(samples.size - offset, maxSamples - size)
+            ensureCapacity(size + take)
+            samples.copyInto(buffer, destinationOffset = size, startIndex = offset, endIndex = offset + take)
+            size += take
+            offset += take
+            if (size >= maxSamples) emitUpTo(quietestCut(rate))
+        }
+    }
+
+    fun flush() {
+        if (size > 0 && sampleRate > 0) emitUpTo(size)
+    }
+
+    private fun emitUpTo(cut: Int) {
+        onSegment(buffer.copyOf(cut), sampleRate)
+        buffer.copyInto(buffer, destinationOffset = 0, startIndex = cut, endIndex = size)
+        size -= cut
+    }
+
+    private fun quietestCut(rate: Int): Int {
+        val window = (rate * WINDOW_MS / 1000).coerceAtLeast(1)
+        var best = size
+        var bestEnergy = Double.MAX_VALUE
+        var start = rate * minSeconds
+        while (start + window <= size) {
+            var energy = 0.0
+            for (i in start until start + window) energy += buffer[i] * buffer[i]
+            if (energy < bestEnergy) {
+                bestEnergy = energy
+                best = start + window / 2
+            }
+            start += window
+        }
+        return best
+    }
+
+    private fun ensureCapacity(required: Int) {
+        if (buffer.size >= required) return
+        buffer = buffer.copyOf(maxOf(required, buffer.size * 2, 16_384).coerceAtMost(sampleRate * maxSeconds))
+    }
+
+    private companion object {
+        const val WINDOW_MS = 100
+    }
 }

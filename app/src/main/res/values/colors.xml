@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Align XML shell with Compose Android-blue fallback seed -->
-    <color name="md_theme_primary">#FF0B57D0</color>
-    <color name="md_theme_primary_dark">#FFA8C8FF</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <color name="splash_background">#FFFFF9F3</color>
+    <!-- API 24-26 uses white navigation icons in XML starting windows. -->
+    <color name="splash_navigation_bar">#801B1B1B</color>
 </resources>

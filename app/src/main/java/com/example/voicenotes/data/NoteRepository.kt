@@ -1,189 +1,248 @@
 package com.example.voicenotes.data
 
-import com.example.voicenotes.ai.AiServiceRegistry
-import com.example.voicenotes.ai.AiSummary
-import com.example.voicenotes.ai.AudioInput
-import com.example.voicenotes.ai.InferenceMode
-import com.example.voicenotes.ai.LocalAiService
-import com.example.voicenotes.ai.MissingApiKeyException
+import com.example.voicenotes.ai.*
+import com.example.voicenotes.network.CloudNotConfiguredException
+import com.example.voicenotes.network.CloudProcessingException
+import com.example.voicenotes.util.AudioCacheManager
+import java.io.File
+import java.io.IOException
+import java.util.Collections
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.io.IOException
-import javax.inject.Inject
-import javax.inject.Singleton
 
-/**
- * Репозиторий для работы с голосовыми заметками.
- * Инкапсулирует логику взаимодействия с AI сервисами и Room базой данных.
- */
 @Singleton
-class NoteRepository @Inject constructor(
-    private val noteDao: NoteDao,
-    private val aiServices: AiServiceRegistry,
-    private val localAiService: LocalAiService,
+open class NoteRepository {
+    private val noteDao: NoteDao
+    private val localAiService: LocalAiGateway
+    private val cloudAiService: CloudAiGateway?
     private val userPreferences: UserPreferencesRepository
-) {
-    private val draftRetryMutex = Mutex()
 
-    fun getAllNotes(): Flow<List<NoteEntity>> = noteDao.getAllNotes()
+    @Inject
+    constructor(
+        noteDao: NoteDao,
+        localAiService: LocalAiService,
+        cloudAiService: CloudAiService,
+        userPreferences: UserPreferencesRepository
+    ) : this(noteDao, localAiService as LocalAiGateway, cloudAiService as CloudAiGateway, userPreferences)
 
-    fun observeNoteById(noteId: Long): Flow<NoteEntity?> = noteDao.observeNoteById(noteId)
+    internal constructor(
+        noteDao: NoteDao,
+        localAiService: LocalAiGateway,
+        cloudAiService: CloudAiGateway? = null,
+        userPreferences: UserPreferencesRepository
+    ) {
+        this.noteDao = noteDao
+        this.localAiService = localAiService
+        this.cloudAiService = cloudAiService
+        this.userPreferences = userPreferences
+    }
 
-    suspend fun getNoteById(noteId: Long): NoteEntity? = noteDao.getNoteById(noteId)
+    private val localInferenceMutex = Mutex()
+    private val inFlightNotes = Collections.synchronizedSet(mutableSetOf<Long>())
+    private val recoveryMutex = Mutex()
+    private var recoveredInterruptedNotes = false
 
-    suspend fun deleteNote(noteId: Long) = noteDao.deleteNote(noteId)
+    open fun getAllNotes(): Flow<List<NoteEntity>> = noteDao.getAllNotes()
+    open fun getTrashedNotes(): Flow<List<NoteEntity>> = noteDao.getTrashedNotes()
+    open fun getTrashedCount(): Flow<Int> = noteDao.countTrashedNotes()
+    open fun observeNoteById(noteId: Long): Flow<NoteEntity?> = noteDao.observeNoteById(noteId)
+    open suspend fun getNoteById(noteId: Long): NoteEntity? = noteDao.getNoteById(noteId)
+    open suspend fun deleteNote(noteId: Long) = noteDao.deleteNote(noteId)
+    open suspend fun updateNoteTitle(noteId: Long, newTitle: String) = noteDao.updateNoteTitle(noteId, newTitle)
+    open suspend fun setNotePinned(noteId: Long, isPinned: Boolean) = noteDao.updatePinned(noteId, isPinned)
+    open suspend fun moveToTrash(noteId: Long, deletedAt: Long = System.currentTimeMillis()) = noteDao.moveToTrash(noteId, deletedAt)
+    open suspend fun restoreFromTrash(noteId: Long) = noteDao.restoreFromTrash(noteId)
 
-    suspend fun updateNoteTitle(noteId: Long, newTitle: String) =
-        noteDao.updateNoteTitle(noteId, newTitle)
+    suspend fun deleteNotePermanently(noteId: Long) {
+        noteDao.getNoteById(noteId)?.let { AudioCacheManager.deleteAudioFile(it.audioPath) }
+        noteDao.deleteNote(noteId)
+    }
 
-    suspend fun setNotePinned(noteId: Long, isPinned: Boolean) =
-        noteDao.updatePinned(noteId, isPinned)
+    suspend fun emptyTrash() {
+        noteDao.getTrashedNotesSnapshot().forEach { AudioCacheManager.deleteAudioFile(it.audioPath) }
+        noteDao.deleteAllTrashedNotes()
+    }
 
-    /**
-     * Создаёт PROCESSING-запись и запускает AI-обработку.
-     * При ошибке статус становится DRAFT (сеть) или FAILED (остальное),
-     * заголовок больше не остаётся "Processing...".
-     */
-    suspend fun processVoiceNote(audioFile: File) {
-        val tempNote = NoteEntity(
-            title = "Processing...",
-            rawText = "",
-            summary = "",
-            audioPath = audioFile.absolutePath,
-            status = NoteStatus.PROCESSING
+    suspend fun recoverInterruptedProcessingNotes() = recoveryMutex.withLock {
+        if (recoveredInterruptedNotes) return@withLock
+        val activeIds = synchronized(inFlightNotes) { inFlightNotes.toList() }
+        noteDao.recoverInterruptedProcessingNotes(
+            activeIds, NoteStatus.PROCESSING, NoteStatus.DRAFT, PROCESSING_TITLE, DRAFT_TITLE
         )
-        val noteId = noteDao.insertNote(tempNote)
-        processNoteById(noteId, audioFile)
+        recoveredInterruptedNotes = true
     }
 
-    suspend fun retryNote(noteId: Long) {
-        val note = noteDao.getNoteById(noteId) ?: return
-        val audioFile = File(note.audioPath)
-
-        if (!audioFile.exists()) {
-            markFailed(note, "Audio file missing")
-            throw IOException("Audio file not found: ${note.audioPath}")
-        }
-
-        noteDao.updateNote(
-            note.copy(
-                title = "Processing...",
-                status = NoteStatus.PROCESSING,
-                summary = ""
-            )
-        )
-        processNoteById(noteId, audioFile)
+    /** Stores a just-recorded file as a PROCESSING note; processing itself is queued separately. */
+    open suspend fun createPendingNote(audioFile: File): Long {
+        recoverInterruptedProcessingNotes()
+        return noteDao.insertNote(NoteEntity(title = PROCESSING_TITLE, rawText = "", summary = "", audioPath = audioFile.absolutePath, status = NoteStatus.PROCESSING))
     }
 
-    /**
-     * Re-processes DRAFT notes when connectivity returns (cloud mode only).
-     * Failures are absorbed per-note so one bad draft does not block the rest.
-     */
-    suspend fun retryDraftNotes() = draftRetryMutex.withLock {
-        val prefs = userPreferences.getPreferences()
-        if (prefs.inferenceMode != InferenceMode.CLOUD) return@withLock
-
-        val drafts = noteDao.getNotesByStatus(NoteStatus.DRAFT)
-        for (draft in drafts) {
-            try {
-                retryNote(draft.id)
-            } catch (_: Exception) {
-                // Status already updated inside processNoteById / retryNote.
-            }
-        }
+    open suspend fun processVoiceNote(audioFile: File) {
+        val noteId = createPendingNote(audioFile)
+        processNoteById(noteId, audioFile, preservedTitle = null)
     }
 
-    private suspend fun processNoteById(noteId: Long, audioFile: File) {
-        val currentNote = noteDao.getNoteById(noteId) ?: return
+    open suspend fun retryNote(noteId: Long) = retryNoteInternal(noteId, forceLocal = false)
 
+    open suspend fun retryNoteLocally(noteId: Long) = retryNoteInternal(noteId, forceLocal = true)
+
+    private suspend fun retryNoteInternal(noteId: Long, forceLocal: Boolean) {
+        recoverInterruptedProcessingNotes()
+        if (!inFlightNotes.add(noteId)) return
         try {
-            val prefs = userPreferences.getPreferences()
-
+            val note = noteDao.getNoteById(noteId) ?: return
+            val audioFile = File(note.audioPath)
+            val customTitle = note.title.takeUnless(::isPlaceholderTitle)
             if (!audioFile.exists() || audioFile.length() == 0L) {
-                throw IOException("Audio file is missing or empty")
+                val missing = !audioFile.exists()
+                val detail = if (missing) "Audio file missing" else "Audio file is empty"
+                val errMsg = if (missing) "Audio file not found: ${note.audioPath}" else "Audio file is empty: ${note.audioPath}"
+                markUnprocessed(note, detail, NoteStatus.FAILED, FAILED_TITLE, customTitle)
+                throw IOException(errMsg)
             }
-
-            val (transcription, summary) = when (prefs.inferenceMode) {
-                InferenceMode.LOCAL -> {
-                    val text = localAiService.transcribe(
-                        audio = AudioInput(audioFile),
-                        modelId = prefs.selectedLocalModelId
-                    )
-                    text to localAiService.summarize(text)
-                }
-                InferenceMode.CLOUD -> processWithCloud(audioFile, prefs)
+            if (note.status == NoteStatus.SYNCED && note.cloudOperationKey != null) {
+                noteDao.updateCloudOperationKey(noteId, null)
             }
-
-            noteDao.updateNote(
-                currentNote.copy(
-                    title = summary.title,
-                    rawText = transcription,
-                    summary = summary.summary,
-                    status = NoteStatus.SYNCED
-                )
+            val processing = note.copy(
+                title = customTitle ?: PROCESSING_TITLE,
+                status = NoteStatus.PROCESSING,
+                summary = note.previousSummary(),
+                processingError = null
             )
+            noteDao.updateProcessingFields(
+                NoteProcessingFields(noteId, processing.title, processing.rawText, processing.summary, NoteStatus.PROCESSING)
+            )
+            processNoteById(
+                noteId = noteId,
+                audioFile = audioFile,
+                preservedTitle = customTitle,
+                alreadyTracked = true,
+                fallbackNote = processing,
+                forceLocal = forceLocal
+            )
+        } finally {
+            inFlightNotes.remove(noteId)
+        }
+    }
+
+    private suspend fun processNoteById(
+        noteId: Long,
+        audioFile: File,
+        preservedTitle: String?,
+        alreadyTracked: Boolean = false,
+        fallbackNote: NoteEntity? = null,
+        forceLocal: Boolean = false
+    ) {
+        if (!alreadyTracked && !inFlightNotes.add(noteId)) return
+        var currentNote = fallbackNote
+        try {
+            val note = noteDao.getNoteById(noteId) ?: return
+            currentNote = note
+            val prefs = userPreferences.getPreferences()
+            if (!audioFile.exists() || audioFile.length() == 0L) throw IOException("Audio file is missing or empty")
+            val (transcription, summary) = if (!forceLocal && prefs.inferenceMode == InferenceMode.CLOUD) {
+                processWithCloud(note, audioFile)
+            } else {
+                processWithLocal(note, audioFile, prefs)
+            }
+            val finalTitle = preservedTitle ?: summary.title
+            noteDao.updateProcessingFields(
+                NoteProcessingFields(noteId, finalTitle, transcription, summary.summary, NoteStatus.SYNCED)
+            )
+        } catch (e: CancellationException) {
+            currentNote?.let { note ->
+                withContext(NonCancellable) { markUnprocessed(noteDao.getNoteById(noteId) ?: note, "Processing cancelled", NoteStatus.DRAFT, DRAFT_TITLE, preservedTitle) }
+            }
+            throw e
         } catch (e: IOException) {
-            markDraft(currentNote, e.message)
+            currentNote?.let { note -> markUnprocessed(noteDao.getNoteById(noteId) ?: note, e.message, NoteStatus.DRAFT, DRAFT_TITLE, preservedTitle) }
             throw e
         } catch (e: Exception) {
-            markFailed(currentNote, e.message)
+            currentNote?.let { note -> markUnprocessed(noteDao.getNoteById(noteId) ?: note, e.message, NoteStatus.FAILED, FAILED_TITLE, preservedTitle) }
             throw e
+        } finally {
+            NoteProcessingProgress.clear(noteId)
+            if (!alreadyTracked) inFlightNotes.remove(noteId)
         }
     }
 
     private suspend fun processWithCloud(
+        note: NoteEntity,
+        audioFile: File
+    ): Pair<String, AiSummary> {
+        NoteProcessingProgress.set(note.id, ProcessingStage.TRANSCRIBING)
+        val cloud = cloudAiService ?: throw CloudNotConfiguredException()
+        if (!cloud.isConfigured) throw CloudNotConfiguredException()
+        val idempotencyKey = note.cloudOperationKey ?: "note-${note.id}-${UUID.randomUUID()}".also {
+            noteDao.updateCloudOperationKey(note.id, it)
+        }
+        val result = try {
+            cloud.processNote(audioFile = audioFile, idempotencyKey = idempotencyKey)
+        } catch (error: CloudProcessingException) {
+            if (error.refunded) noteDao.updateCloudOperationKey(note.id, null)
+            throw error
+        }
+        return result.rawText to AiSummary(title = result.title, summary = result.summary)
+    }
+
+    private suspend fun processWithLocal(
+        note: NoteEntity,
         audioFile: File,
         prefs: UserPreferences
-    ): Pair<String, AiSummary> {
-        val apiKey = prefs.apiKeyFor(prefs.selectedProvider)
-        if (apiKey.isBlank()) {
-            throw MissingApiKeyException(prefs.selectedProvider)
+    ): Pair<String, AiSummary> = localInferenceMutex.withLock {
+        // Stage 1: Transcribe audio and immediately persist rawText while still PROCESSING
+        NoteProcessingProgress.set(note.id, ProcessingStage.TRANSCRIBING)
+        val transcription = localAiService.transcribe(AudioInput(audioFile), prefs.selectedLocalModelId)
+        if (note.rawText.isBlank()) {
+            noteDao.updateProcessingFields(
+                NoteProcessingFields(note.id, note.title, transcription, note.summary, NoteStatus.PROCESSING)
+            )
         }
-        val service = aiServices.get(prefs.selectedProvider)
-        val transcriptionModel = prefs.selectedTranscriptionModel
-            ?: aiServices.defaultTranscriptionModel(prefs.selectedProvider)
-        val summaryModel = prefs.selectedSummaryModel
-            ?: aiServices.defaultSummaryModel(prefs.selectedProvider)
-        val transcription = service.transcribe(
-            audio = AudioInput(audioFile),
-            apiKey = apiKey,
-            modelId = transcriptionModel
-        )
-        return transcription to service.summarize(
-            text = transcription,
-            apiKey = apiKey,
-            modelId = summaryModel
-        )
+
+        // Stage 2: Evict ASR recognizer to reclaim RAM before on-device LLM summarization
+        localAiService.releaseTranscriber()
+
+        // Stage 3: Summarize with on-device LLM, falling back safely to extractive LocalTextProcessor
+        NoteProcessingProgress.set(note.id, ProcessingStage.SUMMARIZING)
+        val llmSummary = try {
+            localAiService.summarizeWithLlm(transcription, prefs.selectedLocalModelId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+        val summary = llmSummary ?: localAiService.summarize(transcription)
+        transcription to summary
     }
 
-    private suspend fun markDraft(note: NoteEntity, detail: String?) {
-        noteDao.updateNote(
-            note.copy(
-                title = if (note.title == "Processing..." || note.title.isBlank()) {
-                    "Draft note"
-                } else {
-                    note.title
-                },
-                summary = detail?.take(180).orEmpty(),
-                status = NoteStatus.DRAFT
+    private suspend fun markUnprocessed(note: NoteEntity, detail: String?, status: NoteStatus, placeholderTitle: String, preservedTitle: String? = null) {
+        val resolvedTitle = when {
+            note.title != PROCESSING_TITLE && note.title.isNotBlank() -> note.title
+            !preservedTitle.isNullOrBlank() && preservedTitle !in PLACEHOLDER_TITLES -> preservedTitle
+            else -> placeholderTitle
+        }
+        noteDao.updateProcessingFields(
+            NoteProcessingFields(
+                note.id, resolvedTitle, note.rawText, note.previousSummary(), status, detail?.take(180).orEmpty()
             )
         )
     }
 
-    private suspend fun markFailed(note: NoteEntity, detail: String?) {
-        noteDao.updateNote(
-            note.copy(
-                title = if (note.title == "Processing..." || note.title.isBlank()) {
-                    "Failed note"
-                } else {
-                    note.title
-                },
-                summary = detail?.take(180).orEmpty(),
-                status = NoteStatus.FAILED
-            )
-        )
-    }
+    private fun NoteEntity.previousSummary(): String =
+        if (processingError == null && (status == NoteStatus.DRAFT || status == NoteStatus.FAILED)) "" else summary
 
+    internal companion object {
+        const val PROCESSING_TITLE = "Processing..."
+        const val DRAFT_TITLE = "Draft note"
+        const val FAILED_TITLE = "Failed note"
+        val PLACEHOLDER_TITLES = setOf(PROCESSING_TITLE, DRAFT_TITLE, FAILED_TITLE)
+
+        fun isPlaceholderTitle(title: String): Boolean = title.isBlank() || title.trim() in PLACEHOLDER_TITLES
+    }
 }

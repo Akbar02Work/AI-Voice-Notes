@@ -1,140 +1,82 @@
 package com.example.voicenotes.util
 
-import com.example.voicenotes.ai.AiApiException
-import com.example.voicenotes.ai.AiProvider
-import com.example.voicenotes.ai.MissingApiKeyException
-import com.example.voicenotes.ai.ProviderMisconfiguredException
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.ResponseBody.Companion.toResponseBody
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import retrofit2.HttpException
-import retrofit2.Response
+import android.content.Context
+import com.example.voicenotes.R
+import com.example.voicenotes.ai.LocalInferenceException
+import com.example.voicenotes.ai.LocalModelUnavailableException
+import com.example.voicenotes.network.CloudAudioTooLongException
+import com.example.voicenotes.network.CloudAuthExpiredException
+import com.example.voicenotes.network.CloudProcessingException
+import com.example.voicenotes.network.CloudQuotaExceededException
+import com.example.voicenotes.network.CloudSubscriptionInactiveException
+import io.mockk.every
+import io.mockk.mockk
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
-/**
- * Unit tests for ErrorHandler.
- * Tests error type conversion from exceptions.
- */
 class ErrorHandlerTest {
 
     @Test
-    fun `fromException returns NoInternet for UnknownHostException`() {
-        val exception = UnknownHostException("Unable to resolve host")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.NoInternet)
+    fun `fromException classifies IOException messages and local exceptions`() {
+        assertEquals(AppError.AudioFileMissing, ErrorHandler.fromException(IOException("Audio file not found: /tmp/a.m4a")))
+        assertEquals(AppError.Timeout, ErrorHandler.fromException(IOException("Read TiMeOuT occurred")))
+        assertEquals(AppError.NoInternet, ErrorHandler.fromException(IOException("Network unreachable")))
+        assertEquals(AppError.LocalModeNotReady, ErrorHandler.fromException(LocalModelUnavailableException("Model not downloaded")))
+        assertEquals(AppError.LocalInferenceFailed("Decoder failed"), ErrorHandler.fromException(LocalInferenceException("Decoder failed")))
     }
 
     @Test
-    fun `fromException returns Timeout for SocketTimeoutException`() {
-        val exception = SocketTimeoutException("Connection timed out")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.Timeout)
+    fun `fromException unwraps nested causes and terminates safely on cyclic cause chains`() {
+        val wrappedModel = RuntimeException("wrapper", LocalModelUnavailableException("missing"))
+        assertEquals(AppError.LocalModeNotReady, ErrorHandler.fromException(wrappedModel))
+
+        val wrappedTimeout = RuntimeException("wrapper", SocketTimeoutException("timed out"))
+        assertEquals(AppError.Timeout, ErrorHandler.fromException(wrappedTimeout))
+
+        val wrappedDns = RuntimeException("wrapper", UnknownHostException("dns"))
+        assertEquals(AppError.NoInternet, ErrorHandler.fromException(wrappedDns))
+
+        val cyclic = object : Throwable("cycle") {
+            override val cause: Throwable get() = this
+        }
+        assertTrue(ErrorHandler.fromException(cyclic) is AppError.Unknown)
     }
 
     @Test
-    fun `fromException returns Timeout for IOException with timeout message`() {
-        val exception = IOException("Socket timeout occurred")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.Timeout)
-    }
+    fun `fromException maps cloud exceptions and getLocalizedMessage never returns blank`() {
+        val quotaErr = ErrorHandler.fromException(CloudQuotaExceededException(requiredSec = 90, remainingSec = 20))
+        assertEquals(AppError.CloudQuotaExceeded(90, 20), quotaErr)
+        assertEquals(AppError.CloudSubscriptionInactive, ErrorHandler.fromException(CloudSubscriptionInactiveException(status = "expired")))
+        assertEquals(AppError.CloudSubscriptionInactive, ErrorHandler.fromException(CloudAuthExpiredException()))
 
-    @Test
-    fun `fromException returns NoInternet for generic IOException`() {
-        val exception = IOException("Network unreachable")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.NoInternet)
-    }
+        val tooLongErr = ErrorHandler.fromException(CloudAudioTooLongException(durationSec = 4000, maxAudioSec = 3600))
+        assertEquals(AppError.CloudAudioTooLong(4000, 3600), tooLongErr)
 
-    @Test
-    fun `fromException returns ApiUnauthorized for HttpException 401`() {
-        val result = ErrorHandler.fromException(httpException(401))
-        assertTrue(result is AppError.ApiUnauthorized)
-    }
+        val refundedErr = ErrorHandler.fromException(CloudProcessingException(refunded = true, message = "Provider error"))
+        assertEquals(AppError.CloudProcessingFailed(refunded = true, message = "Provider error"), refundedErr)
 
-    @Test
-    fun `fromException returns ApiRateLimit for HttpException 429`() {
-        val result = ErrorHandler.fromException(httpException(429))
-        assertTrue(result is AppError.ApiRateLimit)
-    }
+        val wrappedCloud = RuntimeException("outer", CloudQuotaExceededException(60, 10))
+        assertEquals(AppError.CloudQuotaExceeded(60, 10), ErrorHandler.fromException(wrappedCloud))
 
-    @Test
-    fun `fromException returns ApiServerError for HttpException 500`() {
-        val result = ErrorHandler.fromException(httpException(500))
-        assertTrue(result is AppError.ApiServerError)
-    }
+        val ctx = mockk<Context>()
+        every { ctx.getString(any()) } answers { "str_${firstArg<Int>()}" }
+        every { ctx.getString(any(), *anyVararg()) } answers { "fmt_${firstArg<Int>()}" }
+        every { ctx.getString(R.string.error_cloud_processing_refunded) } returns "Minutes refunded"
+        every { ctx.getString(R.string.error_cloud_audio_too_long_limit, 60) } returns "Max 60 min"
 
-    @Test
-    fun `fromException returns ApiUnauthorized for 401 error message`() {
-        val exception = RuntimeException("HTTP 401 Unauthorized")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.ApiUnauthorized)
-    }
+        assertEquals("Minutes refunded", ErrorHandler.getLocalizedMessage(ctx, refundedErr))
+        assertEquals("Max 60 min", ErrorHandler.getLocalizedMessage(ctx, tooLongErr))
 
-    @Test
-    fun `fromException returns ApiKeyMissing for MissingApiKeyException with GEMINI`() {
-        val exception = MissingApiKeyException(AiProvider.GEMINI)
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.ApiKeyMissing)
-        assertEquals(AiProvider.GEMINI, (result as AppError.ApiKeyMissing).provider)
-    }
-
-    @Test
-    fun `fromException returns ApiKeyMissing for MissingApiKeyException with OPENAI`() {
-        val exception = MissingApiKeyException(AiProvider.OPENAI)
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.ApiKeyMissing)
-        assertEquals(AiProvider.OPENAI, (result as AppError.ApiKeyMissing).provider)
-    }
-
-    @Test
-    fun `fromException returns ProviderMisconfigured`() {
-        val result = ErrorHandler.fromException(
-            ProviderMisconfiguredException("Provider is not configured")
-        )
-        assertTrue(result is AppError.ProviderMisconfigured)
-        assertEquals(
-            "Provider is not configured",
-            (result as AppError.ProviderMisconfigured).message
-        )
-    }
-
-    @Test
-    fun `fromException maps AiApiException code to unauthorized`() {
-        val result = ErrorHandler.fromException(
-            AiApiException(message = "bad key", code = 401, provider = AiProvider.GEMINI)
-        )
-        assertTrue(result is AppError.ApiUnauthorized)
-    }
-
-    @Test
-    fun `fromException unwraps nested HttpException cause`() {
-        val wrapped = RuntimeException("wrapper", httpException(429))
-        val result = ErrorHandler.fromException(wrapped)
-        assertTrue(result is AppError.ApiRateLimit)
-    }
-
-    @Test
-    fun `fromException returns Unknown for generic exception`() {
-        val exception = IllegalArgumentException("Something went wrong")
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.Unknown)
-        assertEquals("Something went wrong", (result as AppError.Unknown).message)
-    }
-
-    @Test
-    fun `fromException handles null message gracefully`() {
-        val exception = NullPointerException()
-        val result = ErrorHandler.fromException(exception)
-        assertTrue(result is AppError.Unknown)
-    }
-
-    private fun httpException(code: Int): HttpException {
-        val body = """{"error":{"message":"fail"}}"""
-            .toResponseBody("application/json".toMediaType())
-        return HttpException(Response.error<Unit>(code, body))
+        // Blank/null detail messages must fall back to non-blank localized resources
+        val blankErrors = listOf(null, "", "   ", "\n\t").flatMap {
+            listOf(AppError.LocalInferenceFailed(it), AppError.Unknown(it), AppError.CloudProcessingFailed(false, it))
+        }
+        for (err in blankErrors) {
+            assertTrue("Blank localized message for $err", ErrorHandler.getLocalizedMessage(ctx, err).isNotBlank())
+        }
     }
 }

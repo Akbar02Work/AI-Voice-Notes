@@ -1,638 +1,124 @@
 package com.example.voicenotes
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFloatingActionButton
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.rememberTopAppBarState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.example.voicenotes.data.NoteStatus
-import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
-import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
-import com.example.voicenotes.ui.theme.spacing
+import com.example.voicenotes.data.NoteRepository
+import com.example.voicenotes.data.NoteProcessingProgress
+import com.example.voicenotes.ui.AppSnackbarHost
+import com.example.voicenotes.ui.adaptiveTopBarNestedScroll
+import com.example.voicenotes.ui.isCompactTopBarHeight
+import com.example.voicenotes.ui.RenameNoteDialog
+import com.example.voicenotes.ui.rememberNoteTextExporter
+import com.example.voicenotes.ui.shareNoteText
+import com.example.voicenotes.ui.launch.ReportLaunchContentReady
+import com.example.voicenotes.ui.launch.isSystemReduceMotionEnabled
+import com.example.voicenotes.ui.theme.*
 import com.example.voicenotes.util.ErrorHandler
 import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
-@Composable
-fun NoteListCard(
-    note: NoteUi,
-    onClick: () -> Unit,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val spacing = MaterialTheme.spacing
-    val containerColor by animateColorAsState(
-        targetValue = if (note.isPinned) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "note_card_bg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (note.isPinned) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "note_card_fg"
-    )
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        contentColor = contentColor,
-        tonalElevation = if (note.isPinned) 1.dp else 0.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.large),
-            verticalArrangement = Arrangement.spacedBy(spacing.small)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(spacing.medium)
-            ) {
-                Surface(
-                    shape = AIVoiceNotesPillShape,
-                    color = if (note.isPinned) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    contentColor = if (note.isPinned) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                ) {
-                    Box(
-                        modifier = Modifier.size(44.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (note.isPinned) {
-                                Icons.Filled.PushPin
-                            } else {
-                                Icons.Outlined.GraphicEq
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = note.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = note.formattedDate,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            val preview = note.summary.ifBlank { note.previewText }
-            if (preview.isNotBlank() && note.status == NoteStatus.SYNCED) {
-                Text(
-                    text = preview,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            AnimatedVisibility(
-                visible = note.status != NoteStatus.SYNCED,
-                enter = fadeIn(AIVoiceNotesMotion.fadeTween()) +
-                    expandVertically(AIVoiceNotesMotion.navTween()),
-                exit = fadeOut(AIVoiceNotesMotion.fadeTween()) +
-                    shrinkVertically(AIVoiceNotesMotion.navTween())
-            ) {
-                NoteStatusBanner(
-                    status = note.status,
-                    detail = note.summary.takeIf { it.isNotBlank() },
-                    onRetry = onRetry
-                )
-            }
-        }
+internal fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
     }
+    return null
 }
 
 @Composable
-private fun NoteStatusBanner(
-    status: NoteStatus,
-    detail: String?,
-    onRetry: () -> Unit
-) {
-    val spacing = MaterialTheme.spacing
+internal fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
-
-    val (container, onContainer, icon, labelRes, showRetry) = when (status) {
-        NoteStatus.PROCESSING -> StatusStyle(
-            container = MaterialTheme.colorScheme.primaryContainer,
-            onContainer = MaterialTheme.colorScheme.onPrimaryContainer,
-            icon = null,
-            labelRes = R.string.note_status_processing,
-            showRetry = false
-        )
-        NoteStatus.DRAFT -> StatusStyle(
-            container = MaterialTheme.colorScheme.tertiaryContainer,
-            onContainer = MaterialTheme.colorScheme.onTertiaryContainer,
-            icon = Icons.Default.CloudOff,
-            labelRes = R.string.note_status_draft,
-            showRetry = true
-        )
-        NoteStatus.FAILED -> StatusStyle(
-            container = MaterialTheme.colorScheme.errorContainer,
-            onContainer = MaterialTheme.colorScheme.onErrorContainer,
-            icon = Icons.Default.ErrorOutline,
-            labelRes = R.string.note_status_failed,
-            showRetry = true
-        )
-        NoteStatus.SYNCED -> return
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = container,
-        contentColor = onContainer
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.medium),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.small)
-            ) {
-                if (status == NoteStatus.PROCESSING) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = onContainer,
-                        trackColor = onContainer.copy(alpha = 0.2f)
-                    )
-                } else if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = stringResource(labelRes),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (!detail.isNullOrBlank() && status != NoteStatus.PROCESSING) {
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = onContainer.copy(alpha = 0.85f)
-                )
-            }
-
-            if (showRetry) {
-                FilledTonalButton(
-                    onClick = onRetry,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics {
-                            contentDescription = context.getString(R.string.cd_retry_processing)
-                        },
-                    shape = AIVoiceNotesPillShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = onContainer
-                    ),
-                    contentPadding = PaddingValues(
-                        horizontal = spacing.large,
-                        vertical = spacing.medium
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                    )
-                    Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(
-                        text = stringResource(R.string.note_action_retry),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-        }
-    }
+    return remember(context) { context.isSystemReduceMotionEnabled() }
 }
 
-private data class StatusStyle(
-    val container: Color,
-    val onContainer: Color,
-    val icon: ImageVector?,
-    val labelRes: Int,
-    val showRetry: Boolean
-)
+private enum class NotesBottomBarMode { HIDDEN, RECORD, SELECTION }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwipeableNoteCard(
-    note: NoteUi,
-    onClick: () -> Unit,
-    onDelete: () -> Unit,
-    onPinToggle: () -> Unit,
-    onRetry: () -> Unit,
+private fun NotesSectionHeader(
+    title: String,
+    count: Int,
     modifier: Modifier = Modifier
 ) {
-    val spacing = MaterialTheme.spacing
-    val cardShape = MaterialTheme.shapes.large
-    val latestOnDelete by rememberUpdatedState(onDelete)
-    val latestOnPin by rememberUpdatedState(onPinToggle)
-    val haptic = LocalHapticFeedback.current
-
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { dismissValue ->
-            when (dismissValue) {
-                SwipeToDismissBoxValue.EndToStart -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    latestOnDelete()
-                    true
-                }
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    latestOnPin()
-                    false
-                }
-                SwipeToDismissBoxValue.Settled -> false
-            }
-        },
-        positionalThreshold = { totalDistance -> totalDistance * 0.28f }
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        backgroundContent = {
-            val direction = dismissState.targetValue
-            val showDelete = direction == SwipeToDismissBoxValue.EndToStart
-            val showPin = direction == SwipeToDismissBoxValue.StartToEnd
-
-            val color by animateColorAsState(
-                targetValue = when {
-                    showDelete -> MaterialTheme.colorScheme.error
-                    showPin -> MaterialTheme.colorScheme.primary
-                    else -> Color.Transparent
-                },
-                animationSpec = AIVoiceNotesMotion.fadeTween(),
-                label = "swipe_bg"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = when {
-                    showDelete -> MaterialTheme.colorScheme.onError
-                    showPin -> MaterialTheme.colorScheme.onPrimary
-                    else -> Color.Transparent
-                },
-                animationSpec = AIVoiceNotesMotion.fadeTween(),
-                label = "swipe_fg"
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(cardShape)
-                    .background(color),
-                contentAlignment = when {
-                    showDelete -> Alignment.CenterEnd
-                    showPin -> Alignment.CenterStart
-                    else -> Alignment.Center
-                }
-            ) {
-                if (showDelete || showPin) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = spacing.extraLarge),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(spacing.small)
-                    ) {
-                        if (showPin) {
-                            Icon(
-                                imageVector = if (note.isPinned) {
-                                    Icons.Outlined.PushPin
-                                } else {
-                                    Icons.Filled.PushPin
-                                },
-                                contentDescription = stringResource(
-                                    if (note.isPinned) R.string.cd_unpin_note else R.string.cd_pin_note
-                                ),
-                                tint = contentColor
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (note.isPinned) R.string.notes_list_unpin else R.string.notes_list_pin
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = contentColor
-                            )
-                        }
-                        if (showDelete) {
-                            Text(
-                                text = stringResource(R.string.notes_list_delete),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = contentColor
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = stringResource(R.string.cd_delete_note),
-                                tint = contentColor
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
+    val cs = MaterialTheme.colorScheme
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.screenHorizontal, vertical = spacing.extraSmall)
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        NoteListCard(
-            note = note,
-            onClick = onClick,
-            onRetry = onRetry
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = pluralStringResource(R.plurals.notes_group_count, count, count),
+            style = MaterialTheme.typography.labelMedium,
+            color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+            maxLines = 1
         )
     }
 }
 
-@Composable
-fun EmptyState(modifier: Modifier = Modifier) {
-    val spacing = MaterialTheme.spacing
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = spacing.enormous),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(spacing.large)
-        ) {
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            ) {
-                Box(
-                    modifier = Modifier.size(96.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.size(44.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = stringResource(R.string.notes_list_empty_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = stringResource(R.string.notes_list_empty_subtitle),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
+private fun LazyItemScope.noteListItemAnimation(reducedMotion: Boolean): Modifier =
+    if (reducedMotion) {
+        Modifier
+    } else {
+        Modifier.animateItem(
+            fadeInSpec = AIVoiceNotesMotion.fadeTween(),
+            placementSpec = AIVoiceNotesMotion.snappySpring(),
+            fadeOutSpec = AIVoiceNotesMotion.fadeTween()
+        )
     }
-}
-
-@Composable
-private fun RecordFab(
-    isRecording: Boolean,
-    expanded: Boolean,
-    onClick: () -> Unit
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "fab_pulse")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isRecording) 1.08f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = AIVoiceNotesMotion.longDurationMs,
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "fab_scale"
-    )
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isRecording) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.primaryContainer
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "fab_bg"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isRecording) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "fab_fg"
-    )
-
-    AnimatedContent(
-        targetState = isRecording || expanded,
-        transitionSpec = {
-            (fadeIn(AIVoiceNotesMotion.fadeTween()) +
-                scaleIn(AIVoiceNotesMotion.expressiveSpring(), initialScale = 0.92f)) togetherWith
-                (fadeOut(AIVoiceNotesMotion.fadeTween()) + scaleOut(targetScale = 0.92f))
-        },
-        label = "fab_mode"
-    ) { useExtended ->
-        if (useExtended) {
-            ExtendedFloatingActionButton(
-                onClick = onClick,
-                modifier = Modifier
-                    .height(80.dp)
-                    .graphicsLayer {
-                        scaleX = pulse
-                        scaleY = pulse
-                    },
-                shape = AIVoiceNotesPillShape,
-                containerColor = containerColor,
-                contentColor = contentColor,
-                elevation = FloatingActionButtonDefaults.elevation(
-                    defaultElevation = 4.dp,
-                    pressedElevation = 8.dp
-                ),
-                icon = {
-                    Icon(
-                        imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
-                        contentDescription = stringResource(
-                            if (isRecording) {
-                                R.string.cd_notes_list_fab_recording
-                            } else {
-                                R.string.cd_notes_list_fab_idle
-                            }
-                        ),
-                        modifier = Modifier.size(32.dp)
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(
-                            if (isRecording) R.string.notes_list_fab_stop
-                            else R.string.notes_list_fab_record
-                        ),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            )
-        } else {
-            LargeFloatingActionButton(
-                onClick = onClick,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = pulse
-                    scaleY = pulse
-                },
-                shape = MaterialTheme.shapes.extraLarge,
-                containerColor = containerColor,
-                contentColor = contentColor,
-                elevation = FloatingActionButtonDefaults.elevation(
-                    defaultElevation = 4.dp,
-                    pressedElevation = 8.dp
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Mic,
-                    contentDescription = stringResource(R.string.cd_notes_list_fab_idle),
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -640,146 +126,569 @@ fun NotesListScreen(
     viewModel: NotesViewModel,
     recordingsDir: File,
     onNoteClick: (Long) -> Unit,
-    onSettingsClick: () -> Unit = {}
+    onPlayNoteClick: (Long) -> Unit = onNoteClick,
+    onSettingsClick: () -> Unit = {},
+    onTrashClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
-    val notes by viewModel.notes.collectAsState()
+    val clipboard = LocalClipboardManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val allNotes by viewModel.notes.collectAsStateWithLifecycle()
+    val filteredNotes by viewModel.filteredNotes.collectAsStateWithLifecycle()
+    val trashedCount by viewModel.trashedCount.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val isSearchActive by viewModel.isSearchActive.collectAsStateWithLifecycle()
+    val hasLoadedNotes by viewModel.hasLoadedNotes.collectAsStateWithLifecycle()
+    val noteCardDensity by viewModel.noteCardDensity.collectAsStateWithLifecycle()
+    val isSelectionMode by viewModel.isSelectionMode.collectAsStateWithLifecycle()
+    val selectedNoteIds by viewModel.selectedNoteIds.collectAsStateWithLifecycle()
+    val processingStages by NoteProcessingProgress.stages.collectAsStateWithLifecycle()
+    ReportLaunchContentReady(hasLoadedNotes)
+
     val spacing = MaterialTheme.spacing
-
+    val cs = MaterialTheme.colorScheme
+    val reducedMotion = rememberReducedMotion()
+    val compactHeight = isCompactTopBarHeight()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
+    val exportNoteText = rememberNoteTextExporter(snackbarHostState)
+    val coroutineScope = rememberCoroutineScope()
+    var permissionSnackbarJob by remember { mutableStateOf<Job?>(null) }
     val listState = rememberLazyListState()
-    val topBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topBarState)
+    val haptic = LocalHapticFeedback.current
+    val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 } }
 
-    val fabExpanded by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 &&
-                listState.firstVisibleItemScrollOffset < 40
+    var pendingSearchFocus by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    var sheetNote by remember { mutableStateOf<NoteUi?>(null) }
+    var renamingNote by remember { mutableStateOf<NoteUi?>(null) }
+
+    val pinnedNotes = remember(filteredNotes) { filteredNotes.filter { it.isPinned } }
+    val dayGroups = remember(filteredNotes) { groupNotesByDay(filteredNotes.filter { !it.isPinned }) }
+    val visibleNoteIds = remember(filteredNotes) { filteredNotes.map(NoteUi::id) }
+    val selectedNotes = remember(allNotes, selectedNoteIds) {
+        if (selectedNoteIds.isEmpty()) emptyList() else allNotes.filter { it.id in selectedNoteIds }
+    }
+    val allSelectedPinned = remember(selectedNotes) {
+        selectedNotes.isNotEmpty() && selectedNotes.all { it.isPinned }
+    }
+
+    fun closeSearch() {
+        pendingSearchFocus = false
+        viewModel.closeSearch()
+        keyboard?.hide()
+    }
+
+    BackHandler(enabled = isSearchActive && !isSelectionMode) {
+        closeSearch()
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        viewModel.clearSelection()
+    }
+
+    LaunchedEffect(pendingSearchFocus) {
+        if (pendingSearchFocus) {
+            delay(if (reducedMotion) 0L else 180L)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboard?.show()
+            pendingSearchFocus = false
         }
     }
 
     LaunchedEffect(uiState.error) {
-        uiState.error?.let { error ->
-            val message = ErrorHandler.getLocalizedMessage(context, error)
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Long
-            )
+        uiState.error?.let {
+            snackbarHostState.showSnackbar(ErrorHandler.getLocalizedMessage(context, it), duration = SnackbarDuration.Long)
             viewModel.clearError()
         }
     }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            viewModel.startRecording(context, recordingsDir)
+    LaunchedEffect(uiState.recordingTooShortNotice) {
+        if (uiState.recordingTooShortNotice) {
+            snackbarHostState.showSnackbar(context.getString(R.string.notes_recording_too_short), duration = SnackbarDuration.Short)
+            viewModel.clearRecordingTooShortNotice()
         }
     }
 
-    val haptic = LocalHapticFeedback.current
+    var permissionLauncherRef: ManagedActivityResultLauncher<String, Boolean>? = null
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            viewModel.startRecording(context, recordingsDir)
+        } else if (permissionSnackbarJob?.isActive != true) {
+            permissionSnackbarJob = coroutineScope.launch {
+                if (snackbarHostState.currentSnackbarData != null) return@launch
 
-    fun onRecordClick() {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-
-        if (uiState.isRecording) {
-            viewModel.stopRecording()
-        } else {
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (hasPermission) {
-                viewModel.startRecording(context, recordingsDir)
-            } else {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                // While the system can still ask, offer to ask again; after a permanent denial the
+                // only way forward is the app's system settings page. Never a dead end.
+                val activity = context.findActivity()
+                val canAskAgain = activity != null &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+                val result = snackbarHostState.showSnackbar(
+                    message = context.getString(R.string.error_recording_permission),
+                    actionLabel = context.getString(
+                        if (canAskAgain) R.string.notes_permission_allow_action else R.string.notes_permission_settings_action
+                    ),
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    if (canAskAgain) {
+                        permissionLauncherRef?.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        val settingsIntent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(settingsIntent) }
+                    }
+                }
             }
         }
+    }
+
+    permissionLauncherRef = permissionLauncher
+
+    fun onStartRecordClick() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.startRecording(context, recordingsDir)
+        } else if (permissionSnackbarJob?.isActive != true) {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun onStopRecordClick() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        viewModel.stopRecording()
+    }
+
+    fun onCancelRecordClick() {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        viewModel.cancelRecording()
+    }
+
+    fun onMoveNoteToTrash(note: NoteUi) {
+        viewModel.moveToTrash(note.id)
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = context.getString(R.string.notes_moved_to_trash_snackbar),
+                actionLabel = context.getString(R.string.common_undo),
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreFromTrash(note.id)
+            }
+        }
+    }
+
+    fun onMoveSelectedToTrash() {
+        val movedIds = viewModel.moveSelectedToTrash()
+        if (movedIds.isEmpty()) return
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val message = context.resources.getQuantityString(
+                R.plurals.notes_moved_to_trash_count,
+                movedIds.size,
+                movedIds.size
+            )
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = context.getString(R.string.common_undo),
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreNotesFromTrash(movedIds)
+            }
+        }
+    }
+
+    fun onShareSelectedNotes() {
+        if (selectedNotes.isEmpty()) return
+        val combinedText = selectedNotes.joinToString(separator = "\n\n---\n\n") { item ->
+            buildNoteExportText(resolveDisplayTitlePlain(context, item), item)
+        }
+        val subject = if (selectedNotes.size == 1) {
+            resolveDisplayTitlePlain(context, selectedNotes.first())
+        } else {
+            context.getString(R.string.notes_list_title)
+        }
+        viewModel.clearSelection()
+        shareNoteText(context, subject, combinedText, context.getString(R.string.notes_action_share))
+    }
+
+    sheetNote?.let { note ->
+        val displayTitle = resolveDisplayTitle(note)
+        val shareChooserTitle = stringResource(R.string.notes_action_share)
+        NoteActionsBottomSheet(
+            note = note,
+            onDismiss = { sheetNote = null },
+            onSelect = {
+                sheetNote = null
+                viewModel.enterSelectionMode(note.id)
+            },
+            onTogglePin = {
+                sheetNote = null
+                viewModel.togglePin(note.id, note.isPinned)
+            },
+            onRename = {
+                sheetNote = null
+                renamingNote = note
+            },
+            onShare = {
+                sheetNote = null
+                shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note), shareChooserTitle)
+            },
+            onCopy = {
+                sheetNote = null
+                clipboard.setText(AnnotatedString(buildNoteExportText(displayTitle, note)))
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.notes_copied_snackbar),
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            },
+            onExport = {
+                sheetNote = null
+                exportNoteText(displayTitle, buildNoteExportText(displayTitle, note))
+            },
+            onRetry = {
+                sheetNote = null
+                viewModel.retryNote(note)
+            },
+            onMoveToTrash = {
+                sheetNote = null
+                onMoveNoteToTrash(note)
+            }
+        )
+    }
+
+    renamingNote?.let { note ->
+        RenameNoteDialog(
+            initialTitle = if (NoteRepository.isPlaceholderTitle(note.title)) "" else note.title,
+            onDismiss = { renamingNote = null },
+            onSave = { title ->
+                viewModel.renameNote(note.id, title)
+                renamingNote = null
+            }
+        )
+    }
+
+    val bottomBarMode = when {
+        uiState.isRecording -> NotesBottomBarMode.RECORD
+        isSelectionMode -> NotesBottomBarMode.SELECTION
+        isSearchActive -> NotesBottomBarMode.HIDDEN
+        else -> NotesBottomBarMode.RECORD
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = {
-            SnackbarHost(snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    shape = MaterialTheme.shapes.medium,
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
+        modifier = Modifier.adaptiveTopBarNestedScroll(scrollBehavior, compactHeight || isSearchActive || isSelectionMode),
+        containerColor = cs.surface,
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
+        topBar = {
+            AnimatedContent(
+                targetState = isSelectionMode,
+                transitionSpec = {
+                    fadeIn(tween(if (reducedMotion) 0 else 150)) togetherWith
+                        fadeOut(tween(if (reducedMotion) 0 else 110))
+                },
+                label = "notes_top_bar_mode"
+            ) { selecting ->
+                if (selecting) {
+                    SelectionTopBar(
+                        selectedCount = selectedNoteIds.size,
+                        onExitSelection = viewModel::clearSelection,
+                        onToggleSelectAll = { viewModel.selectAllVisible(visibleNoteIds) }
+                    )
+                } else {
+                    NotesTopHeader(
+                        isSearchActive = isSearchActive,
+                        searchQuery = searchQuery,
+                        trashedCount = trashedCount,
+                        canSelectNotes = allNotes.isNotEmpty() && !uiState.isRecording,
+                        canSearch = allNotes.isNotEmpty() || isSearchActive,
+                        reducedMotion = reducedMotion,
+                        scrollBehavior = scrollBehavior,
+                        searchFocusRequester = searchFocusRequester,
+                        onOpenSearch = {
+                            pendingSearchFocus = true
+                            viewModel.openSearch()
+                        },
+                        onCloseSearch = ::closeSearch,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onClearSearch = viewModel::clearSearch,
+                        onSearchActionDone = { keyboard?.hide() },
+                        onEnterSelectionMode = { viewModel.enterSelectionMode() },
+                        onTrashClick = onTrashClick,
+                        onSettingsClick = onSettingsClick
+                    )
+                }
             }
         },
-        topBar = {
-            LargeTopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.notes_list_title),
-                        style = MaterialTheme.typography.headlineLarge
-                    )
-                },
-                actions = {
-                    FilledIconButton(
-                        onClick = onSettingsClick,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        bottomBar = {
+            AnimatedContent(
+                targetState = bottomBarMode,
+                transitionSpec = {
+                    val enter = fadeIn(tween(if (reducedMotion) 0 else 180)) +
+                        slideInVertically(
+                            animationSpec = if (reducedMotion) snap() else AIVoiceNotesMotion.snappySpring(),
+                            initialOffsetY = { it / 2 }
                         )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.cd_settings_button)
+                    val exit = fadeOut(tween(if (reducedMotion) 0 else 120)) +
+                        slideOutVertically(
+                            animationSpec = tween(if (reducedMotion) 0 else 130),
+                            targetOffsetY = { it / 2 }
+                        )
+                    enter togetherWith exit
+                },
+                label = "notes_bottom_bar_mode"
+            ) { mode ->
+                when (mode) {
+                    NotesBottomBarMode.HIDDEN -> {
+                        Spacer(Modifier.fillMaxWidth().height(0.dp))
+                    }
+                    NotesBottomBarMode.SELECTION -> {
+                        SelectionActionBar(
+                            selectedCount = selectedNoteIds.size,
+                            allSelectedPinned = allSelectedPinned,
+                            onPinToggle = viewModel::pinSelected,
+                            onShare = ::onShareSelectedNotes,
+                            onMoveToTrash = ::onMoveSelectedToTrash
                         )
                     }
-                },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                scrollBehavior = scrollBehavior
-            )
-        },
-        floatingActionButton = {
-            RecordFab(
-                isRecording = uiState.isRecording,
-                expanded = fabExpanded || uiState.isRecording,
-                onClick = { onRecordClick() }
-            )
+                    NotesBottomBarMode.RECORD -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(
+                                    start = spacing.screenHorizontal,
+                                    end = spacing.screenHorizontal,
+                                    top = spacing.small,
+                                    bottom = spacing.large
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AnimatedVisibility(
+                                visible = uiState.isRecording,
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                                enter = fadeIn(tween(if (reducedMotion) 0 else 180, delayMillis = if (reducedMotion) 0 else 40)) +
+                                    slideInVertically(
+                                        animationSpec = if (reducedMotion) snap() else AIVoiceNotesMotion.snappySpring(),
+                                        initialOffsetY = { it / 2 }
+                                    ) +
+                                    scaleIn(
+                                        animationSpec = if (reducedMotion) snap() else AIVoiceNotesMotion.snappySpring(),
+                                        initialScale = 0.88f
+                                    ),
+                                exit = fadeOut(tween(if (reducedMotion) 0 else 110)) +
+                                    slideOutVertically(
+                                        animationSpec = tween(if (reducedMotion) 0 else 110),
+                                        targetOffsetY = { it / 2 }
+                                    ) +
+                                    scaleOut(targetScale = 0.9f)
+                            ) {
+                                FloatingRecordingTimerPill(
+                                    durationMsFlow = viewModel.recordingDurationMs,
+                                    reducedMotion = reducedMotion,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                            }
+
+                            RecordDock(
+                                isRecording = uiState.isRecording,
+                                expanded = fabExpanded,
+                                amplitudeFlow = viewModel.recordingAmplitude,
+                                reducedMotion = reducedMotion,
+                                onStartRecording = ::onStartRecordClick,
+                                onStopRecording = ::onStopRecordClick,
+                                onCancelRecording = ::onCancelRecordClick
+                            )
+                        }
+                    }
+                }
+            }
         }
-    ) { paddingValues ->
-        if (notes.isEmpty()) {
-            EmptyState(modifier = Modifier.padding(paddingValues))
-        } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(
-                    top = paddingValues.calculateTopPadding() + spacing.small,
-                    bottom = paddingValues.calculateBottomPadding() + spacing.enormous + spacing.huge,
-                    start = 0.dp,
-                    end = 0.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(spacing.small),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(
-                    items = notes,
-                    key = { it.id }
-                ) { note ->
-                    SwipeableNoteCard(
-                        note = note,
-                        onClick = { onNoteClick(note.id) },
-                        onDelete = { viewModel.deleteNote(note.id) },
-                        onPinToggle = { viewModel.togglePin(note.id, note.isPinned) },
-                        onRetry = { viewModel.retryNote(note) },
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = AIVoiceNotesMotion.fadeTween(),
-                            fadeOutSpec = AIVoiceNotesMotion.fadeTween(),
-                            placementSpec = AIVoiceNotesMotion.expressiveSpring()
+    ) { padding ->
+        when {
+            !hasLoadedNotes -> {
+                Box(Modifier.padding(padding).fillMaxSize())
+            }
+            allNotes.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .padding(padding)
+                        .fillMaxSize()
+                        .padding(horizontal = spacing.enormous),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.large)
+                    ) {
+                        // Decorative only: the Record button in the bottom dock is the single control,
+                        // so idle and recording never show two buttons for the same action.
+                        val recording = uiState.isRecording
+                        Surface(
+                            shape = CircleShape,
+                            color = if (recording) cs.errorContainer else cs.surfaceContainerHigh,
+                            contentColor = if (recording) cs.onErrorContainer else cs.primary
+                        ) {
+                            Box(Modifier.size(96.dp), Alignment.Center) {
+                                Icon(
+                                    imageVector = if (recording) Icons.Default.GraphicEq else Icons.Outlined.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(if (recording) R.string.notes_list_recording_title else R.string.notes_list_empty_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = cs.onSurface,
+                            textAlign = TextAlign.Center
                         )
-                    )
+                        Text(
+                            text = stringResource(if (recording) R.string.notes_list_recording_subtitle else R.string.notes_list_empty_subtitle),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = cs.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+            filteredNotes.isEmpty() && searchQuery.isNotBlank() -> {
+                Box(
+                    modifier = Modifier
+                        .padding(padding)
+                        .fillMaxSize()
+                        .padding(horizontal = spacing.enormous),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.medium)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SearchOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp),
+                            tint = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(R.string.notes_search_empty_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = cs.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = stringResource(R.string.notes_search_empty_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        FilledTonalButton(
+                            onClick = viewModel::clearSearch,
+                            shape = AIVoiceNotesPillShape
+                        ) {
+                            Text(stringResource(R.string.notes_search_reset))
+                        }
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        top = padding.calculateTopPadding() + spacing.small,
+                        bottom = padding.calculateBottomPadding() + spacing.extraLarge
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (pinnedNotes.isNotEmpty()) {
+                        item(key = "section_pinned") {
+                            NotesSectionHeader(
+                                title = stringResource(R.string.notes_section_pinned),
+                                count = pinnedNotes.size,
+                                modifier = noteListItemAnimation(reducedMotion)
+                            )
+                        }
+                        items(pinnedNotes, key = NoteUi::id) { note ->
+                            val isSelected = note.id in selectedNoteIds
+                            SwipeableNoteCard(
+                                note = note,
+                                showShortTimeOnly = false,
+                                cardDensity = noteCardDensity,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        viewModel.toggleNoteSelection(note.id)
+                                    } else {
+                                        onNoteClick(note.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    sheetNote = note
+                                },
+                                onPlayClick = { onPlayNoteClick(note.id) },
+                                onOpenSettings = onSettingsClick,
+                                onMoveToTrash = { onMoveNoteToTrash(note) },
+                                onPinToggle = { viewModel.togglePin(note.id, note.isPinned) },
+                                onRetry = { viewModel.retryNote(note) },
+                                modifier = noteListItemAnimation(reducedMotion),
+                                processingStage = processingStages[note.id],
+                                highlightQuery = searchQuery
+                            )
+                        }
+                    }
+
+                    dayGroups.forEachIndexed { groupIndex, group ->
+                        val topExtraPadding = if (pinnedNotes.isNotEmpty() || groupIndex > 0) spacing.small else 0.dp
+                        item(key = "section_day_${group.dayEpoch}") {
+                            NotesSectionHeader(
+                                title = group.header.ifBlank { stringResource(R.string.notes_section_all) },
+                                count = group.notes.size,
+                                modifier = Modifier
+                                    .padding(top = topExtraPadding)
+                                    .then(noteListItemAnimation(reducedMotion))
+                            )
+                        }
+                        items(group.notes, key = NoteUi::id) { note ->
+                            val isSelected = note.id in selectedNoteIds
+                            SwipeableNoteCard(
+                                note = note,
+                                showShortTimeOnly = true,
+                                cardDensity = noteCardDensity,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        viewModel.toggleNoteSelection(note.id)
+                                    } else {
+                                        onNoteClick(note.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    sheetNote = note
+                                },
+                                onPlayClick = { onPlayNoteClick(note.id) },
+                                onOpenSettings = onSettingsClick,
+                                onMoveToTrash = { onMoveNoteToTrash(note) },
+                                onPinToggle = { viewModel.togglePin(note.id, note.isPinned) },
+                                onRetry = { viewModel.retryNote(note) },
+                                modifier = noteListItemAnimation(reducedMotion),
+                                processingStage = processingStages[note.id],
+                                highlightQuery = searchQuery
+                            )
+                        }
+                    }
                 }
             }
         }

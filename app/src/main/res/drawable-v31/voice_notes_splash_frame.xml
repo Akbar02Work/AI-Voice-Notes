@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's animated-icon surface renders this single frame at the exact displayed size.
+     WindowManager expands its foreground to 150% and supplies the device adaptive mask. -->
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android"
+    android:oneshot="true">
+    <item
+        android:drawable="@drawable/voice_notes_splash_foreground"
+        android:duration="0" />
+</animation-list>

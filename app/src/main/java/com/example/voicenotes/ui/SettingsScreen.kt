@@ -1,683 +1,356 @@
 package com.example.voicenotes.ui
 
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.automirrored.outlined.Subject
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Smartphone
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.R
 import com.example.voicenotes.SettingsViewModel
-import com.example.voicenotes.ai.AiProvider
-import com.example.voicenotes.ai.AiModel
-import com.example.voicenotes.ai.CloudProviderCatalog
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.data.AppColor
+import com.example.voicenotes.data.NoteCardDensity
 import com.example.voicenotes.data.ThemeMode
-import com.example.voicenotes.data.apiKeyFor
-import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
-import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
+import com.example.voicenotes.network.CloudQuotaSnapshot
 import com.example.voicenotes.ui.theme.isDynamicColorSupported
 import com.example.voicenotes.ui.theme.spacing
+import com.example.voicenotes.util.ErrorHandler
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-/**
- * Список поддерживаемых языков. SYSTEM = follow device locale (Android default).
- */
 enum class AppLanguage(val code: String?, val displayNameResId: Int) {
     SYSTEM(null, R.string.settings_language_system),
     ENGLISH("en", R.string.settings_language_english),
     RUSSIAN("ru", R.string.settings_language_russian)
 }
 
-/**
- * Получить текущий язык приложения.
- * Empty AppCompat locales means "system default".
- */
-fun getCurrentLanguage(): AppLanguage {
-    val locales = AppCompatDelegate.getApplicationLocales()
-    if (locales.isEmpty) {
-        return AppLanguage.SYSTEM
-    }
-    val currentLocale = locales[0]?.language ?: return AppLanguage.SYSTEM
-    return AppLanguage.entries.find { it.code == currentLocale } ?: AppLanguage.SYSTEM
-}
+internal fun resolveAppLanguage(languageCode: String?): AppLanguage =
+    if (languageCode.isNullOrBlank()) AppLanguage.SYSTEM
+    else AppLanguage.entries.find { it.code == languageCode.substringBefore('-').lowercase() } ?: AppLanguage.SYSTEM
 
-/**
- * Установить язык приложения. SYSTEM clears the override so Android uses device language.
- */
+fun getCurrentLanguage(): AppLanguage =
+    AppCompatDelegate.getApplicationLocales().let { if (it.isEmpty) AppLanguage.SYSTEM else resolveAppLanguage(it[0]?.language) }
+
 fun setAppLanguage(language: AppLanguage) {
-    val localeList = if (language.code == null) {
-        LocaleListCompat.getEmptyLocaleList()
-    } else {
-        LocaleListCompat.forLanguageTags(language.code)
-    }
-    AppCompatDelegate.setApplicationLocales(localeList)
+    AppCompatDelegate.setApplicationLocales(language.code?.let(LocaleListCompat::forLanguageTags) ?: LocaleListCompat.getEmptyLocaleList())
 }
 
-/**
- * Маскирует API ключ для отображения.
- * Показывает первые 4 и последние 4 символа.
- */
-fun maskApiKey(key: String): String {
-    if (key.length <= 8) return if (key.isNotEmpty()) "****" else ""
-    return "${key.take(4)}****${key.takeLast(4)}"
-}
+private val orderedThemeModes = listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.BLACK, ThemeMode.SYSTEM)
 
-private enum class ApiKeyStatus { NOT_SET, CHECKING, VALID, ERROR }
-
-/**
- * Экран настроек: провайдер и ключ, модели, внешний вид, язык.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    onBackClick: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
-) {
-    val userPreferencesState by viewModel.userPreferences.collectAsState()
-    val modelDiscovery by viewModel.modelDiscovery.collectAsState()
-    val localModels by viewModel.localModels.collectAsState()
-    val secureStorageError by viewModel.secureStorageError.collectAsState()
-    val userPreferences = userPreferencesState ?: return
+fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
+    val prefs = viewModel.userPreferences.collectAsStateWithLifecycle().value ?: return
+    val localModels by viewModel.localModels.collectAsStateWithLifecycle()
+    val cloudQuota by viewModel.cloudQuota.collectAsStateWithLifecycle()
+    val isRefreshingQuota by viewModel.isRefreshingQuota.collectAsStateWithLifecycle()
+    val cloudError by viewModel.cloudError.collectAsStateWithLifecycle()
     val spacing = MaterialTheme.spacing
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val secureStorageErrorMessage = stringResource(R.string.settings_secure_storage_error)
 
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    var showProviderDialog by remember { mutableStateOf(false) }
-    var showApiKeyDialog by remember { mutableStateOf(false) }
-    var showTranscriptionModelDialog by remember { mutableStateOf(false) }
-    var showSummaryModelDialog by remember { mutableStateOf(false) }
     var currentLanguage by remember { mutableStateOf(getCurrentLanguage()) }
-
-    LaunchedEffect(secureStorageError) {
-        if (secureStorageError) {
-            snackbarHostState.showSnackbar(secureStorageErrorMessage)
-            viewModel.clearSecureStorageError()
-        }
-    }
-
-    val provider = userPreferences.selectedProvider
-    val currentApiKey = userPreferences.apiKeyFor(provider)
-    val currentApiKeyTitle = when (provider) {
-        AiProvider.GEMINI -> stringResource(R.string.settings_api_key_gemini)
-        AiProvider.OPENAI -> stringResource(R.string.settings_api_key_openai)
-        AiProvider.GROQ -> stringResource(R.string.settings_api_key_groq)
-    }
-
-    LaunchedEffect(provider, currentApiKey) {
-        if (currentApiKey.isNotBlank()) {
-            viewModel.validateProviderKey(provider, currentApiKey)
-        } else {
-            viewModel.clearModelDiscovery()
-        }
-    }
-
-    LaunchedEffect(modelDiscovery.models, provider) {
-        val models = modelDiscovery.models ?: return@LaunchedEffect
-        if (modelDiscovery.provider != provider) return@LaunchedEffect
-        val transcription = userPreferences.selectedTranscriptionModel
-            ?.takeIf { selected -> models.transcription.any { it.id == selected } }
-            ?: models.transcription.firstOrNull()?.id
-        val summary = userPreferences.selectedSummaryModel
-            ?.takeIf { selected -> models.summarization.any { it.id == selected } }
-            ?: models.summarization.firstOrNull()?.id
-        if (
-            transcription != null &&
-            summary != null &&
-            (
-                transcription != userPreferences.selectedTranscriptionModel ||
-                    summary != userPreferences.selectedSummaryModel
-                )
-        ) {
-            viewModel.setSelectedModels(transcription, summary)
-        }
-    }
-
-    if (showLanguageDialog) {
-        LanguageSelectionDialog(
-            currentLanguage = currentLanguage,
-            onLanguageSelected = { language ->
-                currentLanguage = language
-                setAppLanguage(language)
-                showLanguageDialog = false
-            },
-            onDismiss = { showLanguageDialog = false }
-        )
-    }
-
-    if (showProviderDialog) {
-        ProviderSelectionDialog(
-            currentProvider = provider,
-            onProviderSelected = { selected ->
-                viewModel.setProvider(selected)
-                showProviderDialog = false
-            },
-            onDismiss = { showProviderDialog = false }
-        )
-    }
-
-    if (showApiKeyDialog) {
-        ApiKeyInputDialog(
-            title = currentApiKeyTitle,
-            currentKey = currentApiKey,
-            onSave = { key ->
-                when (provider) {
-                    AiProvider.GEMINI -> viewModel.setGeminiApiKey(key)
-                    AiProvider.OPENAI -> viewModel.setOpenAiApiKey(key)
-                    AiProvider.GROQ -> viewModel.setGroqApiKey(key)
-                }
-                showApiKeyDialog = false
-            },
-            onDismiss = { showApiKeyDialog = false }
-        )
-    }
-
-    if (showTranscriptionModelDialog) {
-        ModelSelectionDialog(
-            title = stringResource(R.string.settings_transcription_model),
-            icon = Icons.Default.GraphicEq,
-            models = modelDiscovery.models?.transcription.orEmpty(),
-            currentModelId = userPreferences.selectedTranscriptionModel,
-            onModelSelected = { model ->
-                val summary = userPreferences.selectedSummaryModel
-                    ?: modelDiscovery.models?.summarization?.firstOrNull()?.id
-                if (summary != null) {
-                    viewModel.setSelectedModels(model.id, summary)
-                }
-                showTranscriptionModelDialog = false
-            },
-            onDismiss = { showTranscriptionModelDialog = false }
-        )
-    }
-
-    if (showSummaryModelDialog) {
-        ModelSelectionDialog(
-            title = stringResource(R.string.settings_summary_model),
-            icon = Icons.Default.AutoAwesome,
-            models = modelDiscovery.models?.summarization.orEmpty(),
-            currentModelId = userPreferences.selectedSummaryModel,
-            onModelSelected = { model ->
-                val transcription = userPreferences.selectedTranscriptionModel
-                    ?: modelDiscovery.models?.transcription?.firstOrNull()?.id
-                if (transcription != null) {
-                    viewModel.setSelectedModels(transcription, model.id)
-                }
-                showSummaryModelDialog = false
-            },
-            onDismiss = { showSummaryModelDialog = false }
-        )
-    }
+    var themeMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var languageMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var densityMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var colorSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val compactHeight = isCompactTopBarHeight()
+    val supportsSystemColor = isDynamicColorSupported
+    val appColor = prefs.appColor
+    val currentColorLabel = stringResource(
+        when {
+            appColor.useSystem && supportsSystemColor -> R.string.settings_accent_system
+            appColor.useSystem -> R.string.settings_accent_default
+            else -> appColor.manual.labelRes
+        }
+    )
+
+    LaunchedEffect(cloudError) {
+        cloudError?.let { err ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = ErrorHandler.getLocalizedMessage(context, err),
+                duration = SnackbarDuration.Short
+            )
+            viewModel.clearCloudError()
+        }
+    }
+
+    if (colorSheetOpen) {
+        SettingsColorSheet(
+            preference = appColor,
+            supportsSystemColor = supportsSystemColor,
+            onUseSystem = viewModel::setUseDynamicColor,
+            onSelectColor = viewModel::setManualAppColor,
+            onDismiss = { colorSheetOpen = false }
+        )
+    }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier.adaptiveTopBarNestedScroll(scrollBehavior, compactHeight),
+        containerColor = cs.surface,
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
-            LargeTopAppBar(
-                title = { Text(text = stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.note_details_back)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                ),
-                scrollBehavior = scrollBehavior
+            AdaptiveCollapsingTopBar(
+                title = stringResource(R.string.settings_title),
+                scrollBehavior = scrollBehavior,
+                onBackClick = onBackClick
             )
         }
-    ) { paddingValues ->
-        val discoveryForProvider = modelDiscovery.takeIf { it.provider == provider }
-        val providerModels = discoveryForProvider?.models
-        val keyStatus = when {
-            currentApiKey.isBlank() -> ApiKeyStatus.NOT_SET
-            discoveryForProvider == null -> ApiKeyStatus.NOT_SET
-            discoveryForProvider.isLoading -> ApiKeyStatus.CHECKING
-            discoveryForProvider.error != null -> ApiKeyStatus.ERROR
-            providerModels != null -> ApiKeyStatus.VALID
-            else -> ApiKeyStatus.NOT_SET
-        }
-        val modelStatus = when (keyStatus) {
-            ApiKeyStatus.CHECKING -> stringResource(R.string.settings_models_loading)
-            ApiKeyStatus.ERROR -> stringResource(
-                R.string.settings_models_error,
-                discoveryForProvider?.error.orEmpty()
-            )
-            else -> stringResource(R.string.settings_models_not_loaded)
-        }
-
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
+                .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = spacing.screenHorizontal,
                     end = spacing.screenHorizontal,
+                    top = spacing.small,
                     bottom = spacing.huge
                 ),
             verticalArrangement = Arrangement.spacedBy(spacing.extraLarge)
         ) {
-            SettingsSection(title = stringResource(R.string.settings_section_ai)) {
-                Text(
-                    text = stringResource(R.string.settings_inference_mode),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = spacing.large)
-                )
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.large)
-                ) {
-                    InferenceMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = userPreferences.inferenceMode == mode,
-                            onClick = { viewModel.setInferenceMode(mode) },
-                            enabled = mode == InferenceMode.CLOUD ||
-                                localModels.any {
-                                    it.isInstalled &&
-                                        it.model.id == userPreferences.selectedLocalModelId
-                                },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = InferenceMode.entries.size
-                            ),
-                            label = {
-                                Text(
-                                    stringResource(
-                                        if (mode == InferenceMode.CLOUD) {
-                                            R.string.settings_inference_cloud
-                                        } else {
-                                            R.string.settings_inference_local
-                                        }
-                                    )
-                                )
-                            }
-                        )
-                    }
-                }
-
-                RowDivider()
-
-                SettingsRow(
-                    icon = providerIcon(CloudProviderCatalog.findByProvider(provider)?.id),
-                    title = stringResource(R.string.settings_provider_title),
-                    subtitle = providerName(provider),
-                    onClick = { showProviderDialog = true }
-                )
-
-                RowDivider()
-
-                SettingsRow(
-                    icon = Icons.Default.Key,
-                    title = currentApiKeyTitle,
-                    subtitle = maskApiKey(currentApiKey).ifEmpty {
-                        stringResource(R.string.settings_api_key_not_set)
-                    },
-                    trailing = { ApiKeyStatusBadge(status = keyStatus) },
-                    onClick = { showApiKeyDialog = true }
-                )
-
-                AnimatedVisibility(
-                    visible = keyStatus == ApiKeyStatus.ERROR,
-                    enter = fadeIn(animationSpec = AIVoiceNotesMotion.fadeTween()) +
-                        expandVertically(animationSpec = AIVoiceNotesMotion.navTween()),
-                    exit = fadeOut(animationSpec = AIVoiceNotesMotion.fadeTween()) +
-                        shrinkVertically(animationSpec = AIVoiceNotesMotion.navTween())
-                ) {
-                    KeyErrorFooter(
-                        message = discoveryForProvider?.error.orEmpty(),
-                        onRetry = { viewModel.validateProviderKey(provider, currentApiKey) }
-                    )
-                }
-            }
-
-            SettingsSection(title = stringResource(R.string.settings_section_models)) {
-                SettingsRow(
-                    icon = Icons.Default.GraphicEq,
-                    title = stringResource(R.string.settings_transcription_model),
-                    subtitle = userPreferences.selectedTranscriptionModel
-                        ?.takeIf { providerModels != null }
-                        ?: modelStatus,
-                    enabled = providerModels != null,
-                    onClick = { showTranscriptionModelDialog = true }
-                )
-
-                RowDivider()
-
-                SettingsRow(
-                    icon = Icons.Default.AutoAwesome,
-                    title = stringResource(R.string.settings_summary_model),
-                    subtitle = userPreferences.selectedSummaryModel
-                        ?.takeIf { providerModels != null }
-                        ?: modelStatus,
-                    enabled = providerModels != null,
-                    onClick = { showSummaryModelDialog = true }
+            // 1. Processing mode (On-device + Cloud AI with quota when subscribed)
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+                SettingsSectionHeading(stringResource(R.string.settings_inference_mode))
+                ProcessingModeSelector(
+                    inferenceMode = prefs.inferenceMode,
+                    cloudQuota = cloudQuota ?: prefs.cloudQuota,
+                    isRefreshingQuota = isRefreshingQuota,
+                    onSelectMode = viewModel::setInferenceMode,
+                    onRefreshQuota = viewModel::refreshCloudQuota
                 )
             }
 
-            SettingsSection(title = stringResource(R.string.settings_section_offline_models)) {
+            // 2. Offline models directly on surface (no card-in-card wrapper)
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.medium)) {
+                SettingsSectionHeading(stringResource(R.string.settings_section_offline_models))
                 OfflineModelsPanel(
                     states = localModels,
-                    activeModelId = userPreferences.selectedLocalModelId
-                        .takeIf { userPreferences.inferenceMode == InferenceMode.LOCAL },
+                    activeModelId = prefs.selectedLocalModelId,
                     onDownload = viewModel::downloadLocalModel,
                     onPause = viewModel::pauseLocalModel,
                     onCancel = viewModel::cancelLocalModel,
                     onDelete = viewModel::deleteLocalModel,
-                    onActivate = viewModel::activateLocalModel,
-                    modifier = Modifier.padding(horizontal = spacing.large)
+                    onActivate = viewModel::activateLocalModel
                 )
             }
 
-            SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
-                ThemeModeRow(
-                    currentMode = userPreferences.themeMode,
-                    onModeSelected = viewModel::setThemeMode
-                )
-
-                if (isDynamicColorSupported) {
-                    RowDivider()
-
-                    SettingsSwitchRow(
-                        icon = Icons.Default.Palette,
-                        title = stringResource(R.string.settings_dynamic_color_title),
-                        subtitle = stringResource(R.string.settings_dynamic_color_subtitle),
-                        checked = userPreferences.useDynamicColor,
-                        onCheckedChange = viewModel::setUseDynamicColor
-                    )
-                }
-
-                RowDivider()
-
-                SettingsRow(
-                    icon = Icons.Default.Language,
-                    title = stringResource(R.string.settings_language_title),
-                    subtitle = stringResource(currentLanguage.displayNameResId),
-                    onClick = { showLanguageDialog = true }
-                )
-            }
-
-            SettingsSection(title = stringResource(R.string.settings_section_about)) {
-                SettingsRow(
-                    icon = Icons.Outlined.Info,
-                    title = stringResource(R.string.app_name),
-                    subtitle = stringResource(R.string.settings_version, BuildConfig.VERSION_NAME)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSection(
-    title: String,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val spacing = MaterialTheme.spacing
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(spacing.small)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = spacing.large)
-        )
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            content = { Column(content = content) }
-        )
-    }
-}
-
-@Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null
-) {
-    val spacing = MaterialTheme.spacing
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(enabled = enabled, onClick = onClick)
-                } else {
-                    Modifier
-                }
-            )
-            .alpha(if (enabled) 1f else 0.38f)
-            .padding(horizontal = spacing.large, vertical = spacing.medium)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.large)
-    ) {
-        RowIcon(icon = icon)
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        if (trailing != null) {
-            trailing()
-        } else if (onClick != null) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val spacing = MaterialTheme.spacing
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange
-            )
-            .padding(horizontal = spacing.large, vertical = spacing.medium)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.large)
-    ) {
-        RowIcon(icon = icon)
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Switch(checked = checked, onCheckedChange = null)
-    }
-}
-
-@Composable
-private fun ThemeModeRow(
-    currentMode: ThemeMode,
-    onModeSelected: (ThemeMode) -> Unit
-) {
-    val spacing = MaterialTheme.spacing
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = spacing.large, vertical = spacing.medium),
-        verticalArrangement = Arrangement.spacedBy(spacing.medium)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.large)
-        ) {
-            RowIcon(icon = themeModeIcon(currentMode))
-
-            Text(
-                text = stringResource(R.string.settings_theme_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            ThemeMode.entries.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    selected = mode == currentMode,
-                    onClick = { onModeSelected(mode) },
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = index,
-                        count = ThemeMode.entries.size
-                    ),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = mode == currentMode) {
-                            Icon(
-                                imageVector = themeModeIcon(mode),
-                                contentDescription = null,
-                                modifier = Modifier.size(SegmentedButtonDefaults.IconSize)
+            // 3. Appearance (Lumingo-style list group with dropdown menus & color sheet)
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+                SettingsSectionHeading(stringResource(R.string.settings_section_appearance))
+                SettingsListGroup {
+                    AppearanceMenuRow(
+                        title = stringResource(R.string.settings_theme_title),
+                        icon = themeModeIcon(prefs.themeMode),
+                        value = stringResource(themeModeLabel(prefs.themeMode)),
+                        onClick = { themeMenuExpanded = true },
+                        expanded = themeMenuExpanded,
+                        onDismiss = { themeMenuExpanded = false }
+                    ) {
+                        orderedThemeModes.forEach { option ->
+                            val selected = option == prefs.themeMode
+                            AppOverflowMenuItem(
+                                text = stringResource(themeModeLabel(option)),
+                                icon = themeModeIcon(option),
+                                onClick = {
+                                    themeMenuExpanded = false
+                                    if (!selected) viewModel.setThemeMode(option)
+                                },
+                                trailingContent = if (selected) {
+                                    { Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = cs.primary) }
+                                } else null
                             )
                         }
-                    },
-                    label = { Text(text = stringResource(themeModeLabel(mode))) }
+                    }
+
+                    SettingsListDivider()
+
+                    AppearanceMenuRow(
+                        title = stringResource(R.string.settings_language_title),
+                        icon = Icons.Outlined.Translate,
+                        value = stringResource(currentLanguage.displayNameResId),
+                        onClick = { languageMenuExpanded = true },
+                        expanded = languageMenuExpanded,
+                        onDismiss = { languageMenuExpanded = false }
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = lang == currentLanguage
+                            AppOverflowMenuItem(
+                                text = stringResource(lang.displayNameResId),
+                                icon = null,
+                                onClick = {
+                                    languageMenuExpanded = false
+                                    if (!selected) {
+                                        currentLanguage = lang
+                                        setAppLanguage(lang)
+                                    }
+                                },
+                                trailingContent = if (selected) {
+                                    { Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = cs.primary) }
+                                } else null
+                            )
+                        }
+                    }
+
+                    SettingsListDivider()
+
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_accent_color)) },
+                        modifier = Modifier
+                            .clickable(role = Role.Button) { colorSheetOpen = true }
+                            .semantics { stateDescription = currentColorLabel },
+                        leadingContent = { Icon(Icons.Outlined.Palette, null) },
+                        trailingContent = {
+                            AppearanceIndicator {
+                                if (!(appColor.useSystem && supportsSystemColor) && appColor.manual == AppColor.MONOCHROME) {
+                                    MonochromeSwatch(Modifier.size(18.dp))
+                                } else {
+                                    AppColorSwatch(cs.primary, Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+
+                    SettingsListDivider()
+
+                    AppearanceMenuRow(
+                        title = stringResource(R.string.settings_card_density_title),
+                        icon = noteCardDensityIcon(prefs.noteCardDensity),
+                        value = stringResource(noteCardDensityLabel(prefs.noteCardDensity)),
+                        onClick = { densityMenuExpanded = true },
+                        expanded = densityMenuExpanded,
+                        onDismiss = { densityMenuExpanded = false }
+                    ) {
+                        NoteCardDensity.entries.forEach { density ->
+                            val selected = density == prefs.noteCardDensity
+                            AppOverflowMenuItem(
+                                text = stringResource(noteCardDensityLabel(density)),
+                                icon = noteCardDensityIcon(density),
+                                onClick = {
+                                    densityMenuExpanded = false
+                                    if (!selected) viewModel.setNoteCardDensity(density)
+                                },
+                                trailingContent = if (selected) {
+                                    { Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = cs.primary) }
+                                } else null
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. About
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+                SettingsSectionHeading(stringResource(R.string.settings_section_about))
+                SettingsListGroup {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.app_name)) },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+                                color = cs.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Info, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                    SettingsListDivider()
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_privacy_title)) },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(R.string.settings_privacy_body),
+                                color = cs.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Lock, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                    SettingsListDivider()
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_licenses_title)) },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(R.string.settings_licenses_subtitle),
+                                color = cs.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Description, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(role = Role.Button) { showLicenses = true }
+                    )
+                }
+            }
+            if (showLicenses) {
+                LicensesDialog(onDismiss = { showLicenses = false })
+            }
+
+            // 5. Developer: Cloud Test (DEBUG builds only)
+            if (BuildConfig.DEBUG) {
+                DebugCloudTestSection(
+                    baseUrl = viewModel.cloudBaseUrl,
+                    cloudQuota = cloudQuota ?: prefs.cloudQuota,
+                    isBusy = isRefreshingQuota,
+                    onConnect = viewModel::debugConnectCloud,
+                    onRefresh = viewModel::refreshCloudQuota,
+                    onDisconnect = viewModel::disconnectCloud
                 )
             }
         }
@@ -685,391 +358,571 @@ private fun ThemeModeRow(
 }
 
 @Composable
-private fun RowIcon(icon: ImageVector) {
+private fun SettingsSectionHeading(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = MaterialTheme.spacing.large)
+    )
+}
+
+@Composable
+private fun SettingsListGroup(content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        shape = AIVoiceNotesPillShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Column(content = content)
     }
 }
 
 @Composable
-private fun RowDivider() {
+private fun SettingsListDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 72.dp),
+        modifier = Modifier.padding(start = 56.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     )
 }
 
 @Composable
-private fun ApiKeyStatusBadge(status: ApiKeyStatus) {
-    if (status == ApiKeyStatus.NOT_SET) return
-
+private fun ProcessingModeSelector(
+    inferenceMode: InferenceMode,
+    cloudQuota: CloudQuotaSnapshot?,
+    isRefreshingQuota: Boolean,
+    onSelectMode: (InferenceMode) -> Unit,
+    onRefreshQuota: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
     val spacing = MaterialTheme.spacing
-    val containerColor by animateColorAsState(
-        targetValue = when (status) {
-            ApiKeyStatus.VALID -> MaterialTheme.colorScheme.primaryContainer
-            ApiKeyStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceContainerHighest
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "key_status_container"
-    )
-    val contentColor = when (status) {
-        ApiKeyStatus.VALID -> MaterialTheme.colorScheme.onPrimaryContainer
-        ApiKeyStatus.ERROR -> MaterialTheme.colorScheme.onErrorContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        shape = AIVoiceNotesPillShape,
-        color = containerColor,
-        contentColor = contentColor
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = spacing.small,
-                vertical = spacing.extraSmall
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.extraSmall)
-        ) {
-            when (status) {
-                ApiKeyStatus.CHECKING -> CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor
-                )
-                ApiKeyStatus.VALID -> Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-                else -> Icon(
-                    imageVector = Icons.Default.ErrorOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            Text(
-                text = stringResource(
-                    when (status) {
-                        ApiKeyStatus.CHECKING -> R.string.settings_key_status_checking
-                        ApiKeyStatus.VALID -> R.string.settings_key_status_valid
-                        else -> R.string.settings_key_status_error
-                    }
-                ),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-    }
-}
-
-@Composable
-private fun KeyErrorFooter(message: String, onRetry: () -> Unit) {
-    val spacing = MaterialTheme.spacing
+    val cloudActive = cloudQuota?.isActive == true
+    val localSelected = !cloudActive || inferenceMode != InferenceMode.CLOUD
+    val cloudSelected = cloudActive && inferenceMode == InferenceMode.CLOUD
+    val shape = MaterialTheme.shapes.medium
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = spacing.large,
-                end = spacing.large,
-                bottom = spacing.medium
-            ),
-        verticalArrangement = Arrangement.spacedBy(spacing.extraSmall)
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(spacing.small)
     ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
-        )
-
-        TextButton(
-            onClick = onRetry,
-            contentPadding = ButtonDefaults.TextButtonWithIconContentPadding
-        ) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.IconSize)
+        // On-device option
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .then(
+                    if (cloudActive) {
+                        Modifier
+                            .clickable(role = Role.RadioButton) { onSelectMode(InferenceMode.LOCAL) }
+                            .semantics { selected = localSelected }
+                    } else {
+                        Modifier
+                    }
+                ),
+            shape = shape,
+            color = if (localSelected) cs.secondaryContainer else cs.surfaceContainerLow,
+            contentColor = if (localSelected) cs.onSecondaryContainer else cs.onSurface,
+            border = BorderStroke(
+                width = if (localSelected) 1.5.dp else 1.dp,
+                color = if (localSelected) cs.primary.copy(alpha = 0.55f) else cs.outlineVariant.copy(alpha = 0.45f)
             )
-            Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
-            Text(stringResource(R.string.settings_models_retry))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (localSelected) cs.primary else cs.surfaceContainerHighest,
+                    contentColor = if (localSelected) cs.onPrimary else cs.onSurfaceVariant
+                ) {
+                    Box(Modifier.size(40.dp), Alignment.Center) {
+                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(20.dp))
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_inference_local),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_mode_local_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (localSelected) cs.onSecondaryContainer.copy(alpha = 0.80f) else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (localSelected) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = stringResource(R.string.settings_accent_selected),
+                        tint = cs.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        // Cloud option: interactive with quota when subscribed, otherwise muted Premium placeholder
+        if (cloudQuota != null && cloudQuota.isActive) {
+            ActiveCloudModeCard(
+                quota = cloudQuota,
+                selected = cloudSelected,
+                isRefreshing = isRefreshingQuota,
+                onSelect = { onSelectMode(InferenceMode.CLOUD) },
+                onRefresh = onRefreshQuota
+            )
+        } else {
+            Surface(
+                modifier = Modifier.fillMaxWidth().alpha(0.72f),
+                shape = shape,
+                color = cs.surfaceContainerLow,
+                contentColor = cs.onSurface,
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurfaceVariant
+                    ) {
+                        Box(Modifier.size(40.dp), Alignment.Center) {
+                            Icon(Icons.Outlined.Cloud, null, Modifier.size(20.dp))
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_mode_cloud_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_mode_cloud_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.tertiaryContainer,
+                        contentColor = cs.onTertiaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(13.dp))
+                            Text(
+                                text = stringResource(R.string.setup_badge_premium),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/**
- * Диалог выбора AI провайдера.
- */
 @Composable
-fun ProviderSelectionDialog(
-    currentProvider: AiProvider,
-    onProviderSelected: (AiProvider) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.SmartToy, contentDescription = null) },
-        title = { Text(stringResource(R.string.settings_provider_title)) },
-        text = {
-            Column(Modifier.selectableGroup()) {
-                AiProvider.entries.forEach { provider ->
-                    val option = CloudProviderCatalog.findByProvider(provider)
-                    DialogOptionRow(
-                        title = providerName(provider),
-                        subtitle = option?.subtitleRes?.let { stringResource(it) },
-                        selected = provider == currentProvider,
-                        onClick = { onProviderSelected(provider) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    )
-}
-
-@Composable
-private fun ModelSelectionDialog(
-    title: String,
-    icon: ImageVector,
-    models: List<AiModel>,
-    currentModelId: String?,
-    onModelSelected: (AiModel) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(icon, contentDescription = null) },
-        title = { Text(title) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .selectableGroup()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                models.forEach { model ->
-                    DialogOptionRow(
-                        title = model.displayName,
-                        subtitle = model.id.takeIf { it != model.displayName },
-                        selected = model.id == currentModelId,
-                        onClick = { onModelSelected(model) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    )
-}
-
-/**
- * Диалог ввода API ключа.
- */
-@Composable
-fun ApiKeyInputDialog(
-    title: String,
-    currentKey: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var apiKey by remember { mutableStateOf(currentKey) }
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Key, contentDescription = null) },
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                label = { Text("API Key") },
-                supportingText = { Text(stringResource(R.string.setup_stored_securely)) },
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium,
-                visualTransformation = if (passwordVisible) {
-                    VisualTransformation.None
-                } else {
-                    PasswordVisualTransformation()
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            imageVector = if (passwordVisible) {
-                                Icons.Default.VisibilityOff
-                            } else {
-                                Icons.Default.Visibility
-                            },
-                            contentDescription = stringResource(R.string.cd_visibility_toggle)
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(apiKey.trim()) }) {
-                Text(stringResource(R.string.common_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    )
-}
-
-/**
- * Диалог выбора языка.
- */
-@Composable
-fun LanguageSelectionDialog(
-    currentLanguage: AppLanguage,
-    onLanguageSelected: (AppLanguage) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Language, contentDescription = null) },
-        title = { Text(stringResource(R.string.settings_language_title)) },
-        text = {
-            Column(Modifier.selectableGroup()) {
-                AppLanguage.entries.forEach { language ->
-                    DialogOptionRow(
-                        title = stringResource(language.displayNameResId),
-                        subtitle = null,
-                        selected = language == currentLanguage,
-                        onClick = { onLanguageSelected(language) }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    )
-}
-
-/**
- * Строка выбора в диалогах: подсвечивает выбранный вариант, а не только радиокнопку.
- */
-@Composable
-private fun DialogOptionRow(
-    title: String,
-    subtitle: String?,
+private fun ActiveCloudModeCard(
+    quota: CloudQuotaSnapshot,
     selected: Boolean,
-    onClick: () -> Unit
+    isRefreshing: Boolean,
+    onSelect: () -> Unit,
+    onRefresh: () -> Unit
 ) {
-    val spacing = MaterialTheme.spacing
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            Color.Transparent
-        },
-        animationSpec = AIVoiceNotesMotion.fadeTween(),
-        label = "dialog_option_container"
-    )
+    val cs = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
+    val secondaryTextColor = if (selected) cs.onSecondaryContainer.copy(alpha = 0.80f) else cs.onSurfaceVariant
+    val usedMin = quota.monthlyUsedSec / 60
+    val limitMin = quota.monthlyLimitSec / 60
+    val progress = if (quota.monthlyLimitSec > 0) {
+        (quota.monthlyUsedSec.toFloat() / quota.monthlyLimitSec.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val quotaPeriodEnd = quota.quotaPeriodEndIso
+        ?: quota.periodEndIso.takeUnless { quota.billingPeriod == "yearly" && !quota.isTrial }
+    val formattedPeriodEnd = remember(quotaPeriodEnd, Locale.getDefault()) {
+        quotaPeriodEnd?.let(::formatShortIsoDate)
+    }
+    val usageText = if (formattedPeriodEnd != null) {
+        stringResource(R.string.settings_cloud_quota_usage_until, usedMin, limitMin, formattedPeriodEnd)
+    } else {
+        stringResource(R.string.settings_cloud_quota_usage, usedMin, limitMin)
+    }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .selectable(
-                selected = selected,
-                role = Role.RadioButton,
-                onClick = onClick
-            ),
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        contentColor = if (selected) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        }
+            .clip(shape)
+            .clickable(role = Role.RadioButton, onClick = onSelect)
+            .semantics { this.selected = selected },
+        shape = shape,
+        color = if (selected) cs.secondaryContainer else cs.surfaceContainerLow,
+        contentColor = if (selected) cs.onSecondaryContainer else cs.onSurface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) cs.primary.copy(alpha = 0.55f) else cs.outlineVariant.copy(alpha = 0.45f)
+        )
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = spacing.medium,
-                vertical = spacing.small
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.medium)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            RadioButton(selected = selected, onClick = null)
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = title, style = MaterialTheme.typography.bodyLarge)
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (selected) cs.primary else cs.surfaceContainerHighest,
+                    contentColor = if (selected) cs.onPrimary else cs.onSurfaceVariant
+                ) {
+                    Box(Modifier.size(40.dp), Alignment.Center) {
+                        Icon(Icons.Outlined.Cloud, null, Modifier.size(20.dp))
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_mode_cloud_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) cs.primary.copy(alpha = 0.16f) else cs.primaryContainer,
+                            contentColor = if (selected) cs.primary else cs.onPrimaryContainer
+                        ) {
+                            Text(
+                                text = stringResource(cloudTierLabelRes(quota.tier)),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                maxLines = 1
+                            )
                         }
+                        if (quota.isTrial) {
+                            Surface(
+                                shape = CircleShape,
+                                color = cs.tertiaryContainer,
+                                contentColor = cs.onTertiaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_cloud_badge_trial),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = stringResource(R.string.settings_accent_selected),
+                        tint = cs.primary,
+                        modifier = Modifier.size(22.dp)
                     )
+                }
+            }
+
+            // Monthly quota progress bar + usage text + compact refresh
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape),
+                    color = cs.primary,
+                    trackColor = if (selected) cs.onSecondaryContainer.copy(alpha = 0.16f) else cs.surfaceContainerHighest
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = usageText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = secondaryTextColor
+                        )
+                        if (quota.extraBalanceSec > 0) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddCircleOutline,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_cloud_extra_minutes, quota.extraBalanceSec / 60),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.primary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = cs.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = stringResource(R.string.cd_refresh_cloud_quota),
+                                tint = secondaryTextColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun providerName(provider: AiProvider): String = stringResource(
-    when (provider) {
-        AiProvider.GEMINI -> R.string.settings_provider_gemini
-        AiProvider.OPENAI -> R.string.settings_provider_openai
-        AiProvider.GROQ -> R.string.settings_provider_groq
-    }
-)
+private fun DebugCloudTestSection(
+    baseUrl: String,
+    cloudQuota: CloudQuotaSnapshot?,
+    isBusy: Boolean,
+    onConnect: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onDisconnect: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val spacing = MaterialTheme.spacing
 
-private fun providerIcon(providerId: String?): ImageVector = when (providerId) {
-    "gemini" -> Icons.Default.AutoAwesome
-    "openai" -> Icons.Outlined.Psychology
-    "groq" -> Icons.Default.Bolt
-    else -> Icons.Default.Cloud
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+        SettingsSectionHeading(stringResource(R.string.settings_debug_cloud_section))
+        SettingsListGroup {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(spacing.large),
+                verticalArrangement = Arrangement.spacedBy(spacing.medium)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_debug_cloud_url, baseUrl.ifBlank { "—" }),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (cloudQuota != null) {
+                            stringResource(
+                                R.string.settings_debug_cloud_status_connected,
+                                cloudQuota.tier,
+                                cloudQuota.status
+                            )
+                        } else {
+                            stringResource(R.string.settings_debug_cloud_status_disconnected)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (cloudQuota?.isActive == true) cs.primary else cs.onSurfaceVariant
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { onConnect("fake:standard-monthly:trial") },
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_debug_cloud_btn_trial), style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = { onConnect("fake:standard-monthly:active") },
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_debug_cloud_btn_standard), style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = { onConnect("fake:pro-yearly:active") },
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_debug_cloud_btn_pro), style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        enabled = !isBusy && cloudQuota != null,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_debug_cloud_btn_refresh), style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        enabled = !isBusy && cloudQuota != null,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_debug_cloud_btn_disconnect), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@StringRes
+private fun cloudTierLabelRes(tier: String): Int = when (tier.lowercase()) {
+    "lite" -> R.string.settings_cloud_tier_lite
+    "pro" -> R.string.settings_cloud_tier_pro
+    else -> R.string.settings_cloud_tier_standard
+}
+
+internal fun formatShortIsoDate(iso: String, locale: Locale = Locale.getDefault()): String? {
+    if (iso.isBlank()) return null
+    val instant = runCatching { Instant.parse(iso) }
+        .recoverCatching { OffsetDateTime.parse(iso).toInstant() }
+        .getOrNull() ?: return null
+    val formatter = DateTimeFormatter.ofPattern("d MMM", locale).withZone(ZoneId.systemDefault())
+    return formatter.format(instant)
+}
+
+@Composable
+private fun AppearanceIndicator(content: @Composable () -> Unit) {
+    Box(Modifier.width(32.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+@Composable
+private fun AppearanceMenuRow(
+    title: String,
+    icon: ImageVector,
+    value: String,
+    onClick: () -> Unit,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    options: @Composable ColumnScope.() -> Unit
+) {
+    val configuration = LocalConfiguration.current
+    val stack = configuration.fontScale >= 1.35f || configuration.screenWidthDp < 350
+    val cs = MaterialTheme.colorScheme
+
+    Box(contentAlignment = Alignment.CenterEnd) {
+        ListItem(
+            headlineContent = { Text(title) },
+            modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+            leadingContent = { Icon(icon, null) },
+            supportingContent = if (stack) ({ Text(value, color = cs.onSurfaceVariant) }) else null,
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!stack) {
+                        Text(
+                            text = value,
+                            modifier = Modifier.widthIn(max = 132.dp),
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    AppearanceIndicator {
+                        Icon(Icons.Outlined.ArrowDropDown, null, tint = cs.onSurfaceVariant)
+                    }
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+        )
+        Box(Modifier.padding(end = 8.dp)) {
+            AppOverflowMenu(
+                expanded = expanded,
+                onDismissRequest = onDismiss,
+                content = options
+            )
+        }
+    }
 }
 
 private fun themeModeIcon(mode: ThemeMode): ImageVector = when (mode) {
-    ThemeMode.SYSTEM -> Icons.Outlined.Smartphone
-    ThemeMode.LIGHT -> Icons.Default.LightMode
-    ThemeMode.DARK -> Icons.Default.DarkMode
+    ThemeMode.LIGHT -> Icons.Outlined.LightMode
+    ThemeMode.DARK -> Icons.Outlined.DarkMode
+    ThemeMode.BLACK -> Icons.Outlined.NightsStay
+    ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
 }
 
+@StringRes
 private fun themeModeLabel(mode: ThemeMode): Int = when (mode) {
-    ThemeMode.SYSTEM -> R.string.settings_theme_system
     ThemeMode.LIGHT -> R.string.settings_theme_light
     ThemeMode.DARK -> R.string.settings_theme_dark
+    ThemeMode.BLACK -> R.string.settings_theme_black
+    ThemeMode.SYSTEM -> R.string.settings_theme_system
+}
+
+private fun noteCardDensityIcon(density: NoteCardDensity): ImageVector = when (density) {
+    NoteCardDensity.COMPACT -> Icons.Outlined.ViewAgenda
+    NoteCardDensity.DETAILED -> Icons.AutoMirrored.Outlined.Subject
+}
+
+@StringRes
+private fun noteCardDensityLabel(density: NoteCardDensity): Int = when (density) {
+    NoteCardDensity.COMPACT -> R.string.settings_card_density_compact
+    NoteCardDensity.DETAILED -> R.string.settings_card_density_detailed
 }

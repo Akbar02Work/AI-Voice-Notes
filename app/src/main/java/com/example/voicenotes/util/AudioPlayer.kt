@@ -1,263 +1,188 @@
 package com.example.voicenotes.util
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
-/**
- * Управление воспроизведением аудио с реактивным состоянием для UI.
- * Duration доступна сразу после [prepareFile], ещё до нажатия Play.
- */
-class AudioPlayer(private val context: Context) {
+class AudioPlayer internal constructor(
+    private val context: Context,
+    mainDispatcher: CoroutineDispatcher,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val mediaPlayerFactory: () -> MediaPlayer,
+    private val dataSourceBinder: (MediaPlayer, File) -> Unit
+) {
+    constructor(context: Context) : this(
+        context, Dispatchers.Main.immediate, Dispatchers.IO, ::MediaPlayer,
+        { player, file -> player.setDataSource(context, Uri.fromFile(file)) }
+    )
 
     private var mediaPlayer: MediaPlayer? = null
     private var preparedPath: String? = null
+    private var loadingPath: String? = null
     private var progressJob: Job? = null
-    private val scope = CoroutineScope(Dispatchers.Main.immediate)
-
+    private var prepareJob: Job? = null
+    private var loadToken = 0L
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private val _playerState = MutableStateFlow(AudioPlayerState())
     val playerState: StateFlow<AudioPlayerState> = _playerState.asStateFlow()
 
-    /**
-     * Готовит файл к воспроизведению и сразу кладёт duration в state (без старта).
-     */
     fun prepareFile(file: File) {
         if (!file.exists()) {
-            _playerState.update {
-                it.copy(
-                    isPlaying = false,
-                    currentPosition = 0,
-                    duration = 0,
-                    error = AppError.Unknown("Audio file not found")
-                )
-            }
+            loadToken++; prepareJob?.cancel(); loadingPath = null; releasePlayer(); stopProgressTracker()
+            _playerState.value = AudioPlayerState(error = AppError.AudioFileMissing)
             return
         }
-
         val path = file.absolutePath
         if (preparedPath == path && mediaPlayer != null) {
-            // Уже готов — обновим duration на всякий случай
-            _playerState.update {
-                it.copy(
-                    duration = mediaPlayer?.duration?.takeIf { d -> d > 0 } ?: it.duration,
-                    currentPosition = 0,
-                    isPlaying = false,
-                    error = null
-                )
-            }
+            _playerState.update { it.copy(duration = mediaPlayer?.duration?.takeIf { d -> d > 0 } ?: it.duration, currentPosition = 0, isPlaying = false, error = null) }
             return
         }
-
-        scope.launch {
-            val durationMs = withContext(Dispatchers.IO) { readDurationMs(file) }
-            if (preparedPath == path && mediaPlayer != null) return@launch
-
-            try {
-                releasePlayer()
-                val player = MediaPlayer().apply {
-                    setDataSource(context, Uri.fromFile(file))
-                    setOnCompletionListener {
-                        stopProgressTracker()
-                        _playerState.update { state ->
-                            state.copy(isPlaying = false, currentPosition = 0)
-                        }
-                    }
-                    prepare()
-                }
-                mediaPlayer = player
-                preparedPath = path
-
-                val resolvedDuration = player.duration.takeIf { it > 0 } ?: durationMs
-                _playerState.update {
-                    it.copy(
-                        isPlaying = false,
-                        currentPosition = 0,
-                        duration = resolvedDuration,
-                        error = null
-                    )
-                }
-            } catch (e: IOException) {
-                releasePlayer()
-                _playerState.update {
-                    it.copy(
-                        isPlaying = false,
-                        currentPosition = 0,
-                        duration = durationMs,
-                        error = AppError.Unknown("Failed to load audio: ${e.message}")
-                    )
-                }
-            }
-        }
+        if (loadingPath == path && prepareJob?.isActive == true) return
+        loadAsync(file, autoStart = false)
     }
 
     fun playFile(file: File) {
         if (!file.exists()) {
-            _playerState.update { it.copy(error = AppError.Unknown("Audio file not found")) }
+            stop(resetDuration = true)
+            _playerState.value = AudioPlayerState(error = AppError.AudioFileMissing)
             return
         }
-
         val path = file.absolutePath
         val existing = mediaPlayer
         if (existing != null && preparedPath == path) {
             try {
-                if (existing.currentPosition >= existing.duration && existing.duration > 0) {
-                    existing.seekTo(0)
-                }
+                if (existing.duration > 0 && existing.currentPosition >= existing.duration) existing.seekTo(0)
                 existing.start()
-                _playerState.update {
-                    it.copy(
-                        isPlaying = true,
-                        duration = existing.duration.takeIf { d -> d > 0 } ?: it.duration,
-                        error = null
-                    )
-                }
+                _playerState.update { it.copy(isPlaying = true, duration = existing.duration.takeIf { d -> d > 0 } ?: it.duration, error = null) }
                 startProgressTracker()
                 return
-            } catch (_: IllegalStateException) {
-                // fall through to full reload
-            }
+            } catch (_: IllegalStateException) { /* reload below */ }
         }
-
         stop(resetDuration = true)
-        try {
-            val player = MediaPlayer().apply {
-                setDataSource(context, Uri.fromFile(file))
-                setOnCompletionListener {
-                    stopProgressTracker()
-                    _playerState.update { state ->
-                        state.copy(isPlaying = false, currentPosition = 0)
-                    }
+        loadAsync(file, autoStart = true)
+    }
+
+    /**
+     * MediaPlayer.prepare() reads and parses the file, which can take long enough on big
+     * recordings to stall the UI, so it runs on [ioDispatcher]. Only the finished player is
+     * published on the main thread; a load that was superseded or cancelled releases its player.
+     */
+    private fun loadAsync(file: File, autoStart: Boolean) {
+        val path = file.absolutePath
+        val token = ++loadToken
+        prepareJob?.cancel()
+        loadingPath = path
+        prepareJob = scope.launch {
+            var created: MediaPlayer? = null
+            try {
+                withContext(ioDispatcher) { created = createPlayer(file) }
+                val player = requireNotNull(created)
+                if (token != loadToken) { runCatching { player.release() }; return@launch }
+                releasePlayer()
+                mediaPlayer = player; preparedPath = path; loadingPath = null
+                val duration = player.duration.coerceAtLeast(0)
+                if (autoStart) {
+                    player.start()
+                    _playerState.value = AudioPlayerState(isPlaying = true, duration = duration)
+                    startProgressTracker()
+                } else {
+                    _playerState.value = AudioPlayerState(duration = duration)
                 }
-                prepare()
-                start()
-            }
-            mediaPlayer = player
-            preparedPath = path
-            _playerState.update {
-                it.copy(
-                    isPlaying = true,
-                    duration = player.duration,
-                    currentPosition = 0,
-                    error = null
-                )
-            }
-            startProgressTracker()
-        } catch (e: IOException) {
-            releasePlayer()
-            _playerState.update {
-                it.copy(error = AppError.Unknown("Failed to play audio: ${e.message}"))
+            } catch (e: CancellationException) {
+                if (mediaPlayer !== created) created?.let { runCatching { it.release() } }
+                throw e
+            } catch (e: Exception) {
+                if (token != loadToken) return@launch
+                loadingPath = null
+                releasePlayer()
+                val action = if (autoStart) "play" else "load"
+                _playerState.value = AudioPlayerState(error = AppError.Unknown("Failed to $action audio: ${e.message}"))
             }
         }
     }
 
     fun pause() {
-        mediaPlayer?.let { player ->
-            if (player.isPlaying) {
-                player.pause()
-                _playerState.update { it.copy(isPlaying = false) }
-                stopProgressTracker()
-            }
+        val player = mediaPlayer ?: return
+        if (runCatching { player.isPlaying }.getOrDefault(false)) {
+            runCatching { player.pause() }
+            _playerState.update { it.copy(isPlaying = false) }
+            stopProgressTracker()
         }
     }
 
     fun resume() {
-        mediaPlayer?.let { player ->
-            if (!player.isPlaying) {
-                player.start()
-                _playerState.update { it.copy(isPlaying = true) }
+        val player = mediaPlayer ?: return
+        if (!runCatching { player.isPlaying }.getOrDefault(true)) {
+            if (runCatching { player.start() }.isSuccess) {
+                _playerState.update { it.copy(isPlaying = true, error = null) }
                 startProgressTracker()
             }
         }
     }
 
     fun stop(resetDuration: Boolean = false) {
+        loadToken++; prepareJob?.cancel(); loadingPath = null
         val keptDuration = if (resetDuration) 0 else _playerState.value.duration
-        releasePlayer()
-        stopProgressTracker()
-        _playerState.update {
-            it.copy(
-                isPlaying = false,
-                currentPosition = 0,
-                duration = keptDuration,
-                error = null
-            )
-        }
+        releasePlayer(); stopProgressTracker()
+        _playerState.value = AudioPlayerState(duration = keptDuration)
     }
 
     fun seekTo(position: Int) {
-        mediaPlayer?.seekTo(position)
-        _playerState.update { it.copy(currentPosition = position) }
+        val player = mediaPlayer ?: return
+        val maxPos = _playerState.value.duration.coerceAtLeast(0)
+        val clamped = if (maxPos > 0) position.coerceIn(0, maxPos) else position.coerceAtLeast(0)
+        if (runCatching { player.seekTo(clamped) }.isSuccess) {
+            _playerState.update { it.copy(currentPosition = clamped) }
+        }
     }
 
-    fun release() {
-        stop(resetDuration = true)
-        preparedPath = null
+    fun release() = stop(resetDuration = true)
+
+    /**
+     * The player is an app-wide singleton. A screen that is going away must not stop audio that a
+     * newer screen already started for a different note, so it releases only its own file.
+     */
+    fun releaseIfOwnedBy(path: String?) {
+        if (path != null && (preparedPath == path || loadingPath == path)) release()
+    }
+
+    private fun createPlayer(file: File): MediaPlayer {
+        val player = mediaPlayerFactory()
+        return try {
+            dataSourceBinder(player, file)
+            player.setOnCompletionListener { stopProgressTracker(); _playerState.update { it.copy(isPlaying = false, currentPosition = 0) } }
+            player.prepare()
+            player
+        } catch (e: Exception) {
+            runCatching { player.reset() }
+            runCatching { player.release() }
+            throw e
+        }
     }
 
     private fun releasePlayer() {
-        try {
-            mediaPlayer?.reset()
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-            // ignore cleanup races
+        val player = mediaPlayer
+        mediaPlayer = null; preparedPath = null
+        if (player != null) {
+            runCatching { player.reset() }
+            runCatching { player.release() }
         }
-        mediaPlayer = null
-        preparedPath = null
     }
 
     private fun startProgressTracker() {
         progressJob?.cancel()
         progressJob = scope.launch {
-            while (isActive && mediaPlayer?.isPlaying == true) {
-                val current = mediaPlayer?.currentPosition ?: 0
-                _playerState.update { it.copy(currentPosition = current) }
+            while (isActive && runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)) {
+                _playerState.update { it.copy(currentPosition = runCatching { mediaPlayer?.currentPosition ?: 0 }.getOrDefault(0)) }
                 delay(100)
             }
         }
     }
 
-    private fun stopProgressTracker() {
-        progressJob?.cancel()
-        progressJob = null
-    }
-
-    private fun readDurationMs(file: File): Int {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                ?.toIntOrNull()
-                ?.coerceAtLeast(0)
-                ?: 0
-        } catch (_: Exception) {
-            0
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-                // ignore
-            }
-        }
-    }
+    private fun stopProgressTracker() { progressJob?.cancel(); progressJob = null }
 }
 
-data class AudioPlayerState(
-    val isPlaying: Boolean = false,
-    val currentPosition: Int = 0,
-    val duration: Int = 0,
-    val error: AppError? = null
-)
+data class AudioPlayerState(val isPlaying: Boolean = false, val currentPosition: Int = 0, val duration: Int = 0, val error: AppError? = null)

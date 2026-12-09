@@ -5,42 +5,33 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
 
 class AndroidAudioDecoder @Inject constructor() {
 
-    fun decode(
-        audioFile: File,
-        onPcmChunk: (samples: FloatArray, sampleRate: Int) -> Unit
-    ) {
+    fun decode(audioFile: File, onPcmChunk: (samples: FloatArray, sampleRate: Int) -> Unit) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
             extractor.setDataSource(audioFile.absolutePath)
-            val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
-                extractor.getTrackFormat(index)
-                    .getString(MediaFormat.KEY_MIME)
-                    ?.startsWith("audio/") == true
+            val trackIndex = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: throw LocalInferenceException("The recording has no audio track")
-
             extractor.selectTrack(trackIndex)
             val inputFormat = extractor.getTrackFormat(trackIndex)
-            val mime = inputFormat.getString(MediaFormat.KEY_MIME)
-                ?: throw LocalInferenceException("Unknown recording format")
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(inputFormat, null, null, 0)
-            codec.start()
-
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: throw LocalInferenceException("Unknown recording format")
+            codec = MediaCodec.createDecoderByType(mime).apply { configure(inputFormat, null, null, 0); start() }
             decodeTrack(extractor, codec, inputFormat, onPcmChunk)
         } catch (error: LocalInferenceException) {
             throw error
+        } catch (error: CancellationException) {
+            // Coroutine cancellation from the chunk callback must stay a cancellation, not a decode failure.
+            throw error
         } catch (error: Exception) {
-            throw LocalInferenceException(
-                "Unable to decode the recording for offline transcription",
-                error
-            )
+            throw LocalInferenceException("Unable to decode the recording for offline transcription", error)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -48,113 +39,120 @@ class AndroidAudioDecoder @Inject constructor() {
         }
     }
 
-    private fun decodeTrack(
+    internal fun decodeTrack(
         extractor: MediaExtractor,
         codec: MediaCodec,
         inputFormat: MediaFormat,
         onPcmChunk: (FloatArray, Int) -> Unit
     ) {
-        val bufferInfo = MediaCodec.BufferInfo()
+        val info = MediaCodec.BufferInfo()
         var inputEnded = false
         var outputEnded = false
         var outputFormat = inputFormat
+        var idleDrains = 0
 
         while (!outputEnded) {
+            if (Thread.currentThread().isInterrupted) {
+                throw LocalInferenceException("Audio decoding interrupted", InterruptedException())
+            }
+            var queuedAudio = false
             if (!inputEnded) {
-                val inputIndex = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
+                val inputIndex = codec.dequeueInputBuffer(0)
                 if (inputIndex >= 0) {
-                    val inputBuffer = codec.getInputBuffer(inputIndex)
-                        ?: throw LocalInferenceException("Audio decoder input is unavailable")
+                    val inputBuffer = codec.getInputBuffer(inputIndex) ?: throw LocalInferenceException("Audio decoder input is unavailable")
                     val sampleSize = extractor.readSampleData(inputBuffer, 0)
                     if (sampleSize < 0) {
-                        codec.queueInputBuffer(
-                            inputIndex,
-                            0,
-                            0,
-                            0,
-                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                        )
+                        codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                         inputEnded = true
                     } else {
-                        codec.queueInputBuffer(
-                            inputIndex,
-                            0,
-                            sampleSize,
-                            extractor.sampleTime,
-                            0
-                        )
+                        codec.queueInputBuffer(inputIndex, 0, sampleSize, extractor.sampleTime, 0)
                         extractor.advance()
+                        queuedAudio = true
                     }
                 }
             }
-
-            when (val outputIndex = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)) {
-                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = codec.outputFormat
-                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-                else -> if (outputIndex >= 0) {
-                    if (bufferInfo.size > 0) {
-                        val outputBuffer = codec.getOutputBuffer(outputIndex)
-                            ?: throw LocalInferenceException("Audio decoder output is unavailable")
-                        outputBuffer.position(bufferInfo.offset)
-                        outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                        val sampleRate = outputFormat.intValue(
-                            MediaFormat.KEY_SAMPLE_RATE,
-                            DEFAULT_SAMPLE_RATE
-                        )
-                        val channels = outputFormat.intValue(MediaFormat.KEY_CHANNEL_COUNT, 1)
-                        val encoding = outputFormat.intValue(
-                            MediaFormat.KEY_PCM_ENCODING,
-                            AudioFormat.ENCODING_PCM_16BIT
-                        )
-                        onPcmChunk(
-                            decodePcm(outputBuffer.slice(), channels, encoding),
-                            sampleRate
-                        )
+            when (val outputIndex = codec.dequeueOutputBuffer(info, if (queuedAudio) 0L else CODEC_TIMEOUT_US)) {
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { outputFormat = codec.outputFormat; idleDrains = 0 }
+                MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                    if (inputEnded && ++idleDrains >= MAX_IDLE_DRAINS_AFTER_EOS) {
+                        throw LocalInferenceException("Audio decoder timed out before the output stream ended")
                     }
-                    outputEnded =
-                        bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                }
+                else -> if (outputIndex >= 0) {
+                    idleDrains = 0
+                    if (info.size > 0) {
+                        val outBuf = codec.getOutputBuffer(outputIndex) ?: throw LocalInferenceException("Audio decoder output is unavailable")
+                        outBuf.clear()
+                        outBuf.position(info.offset).limit(info.offset + info.size)
+                        val sr = outputFormat.intValue(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE)
+                        val ch = outputFormat.intValue(MediaFormat.KEY_CHANNEL_COUNT, 1)
+                        val enc = outputFormat.intValue(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        onPcmChunk(decodePcm(outBuf.slice(), ch, enc), sr)
+                    }
+                    outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     codec.releaseOutputBuffer(outputIndex, false)
                 }
             }
         }
     }
 
-    internal fun decodePcm(
-        buffer: ByteBuffer,
-        channelCount: Int,
-        encoding: Int
-    ): FloatArray {
+    internal fun decodePcm(buffer: ByteBuffer, channelCount: Int, encoding: Int): FloatArray {
         require(channelCount > 0)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
-        val interleaved = when (encoding) {
-            AudioFormat.ENCODING_PCM_FLOAT -> FloatArray(buffer.remaining() / Float.SIZE_BYTES) {
-                buffer.float.coerceIn(-1f, 1f)
-            }
-            AudioFormat.ENCODING_PCM_16BIT -> FloatArray(buffer.remaining() / Short.SIZE_BYTES) {
-                buffer.short / 32768f
-            }
-            AudioFormat.ENCODING_PCM_8BIT -> FloatArray(buffer.remaining()) {
-                ((buffer.get().toInt() and 0xff) - 128) / 128f
-            }
+        val sampleBytes = when (encoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> Float.SIZE_BYTES
+            AudioFormat.ENCODING_PCM_16BIT -> Short.SIZE_BYTES
+            AudioFormat.ENCODING_PCM_8BIT -> 1
             else -> throw LocalInferenceException("Unsupported PCM encoding: $encoding")
         }
-
-        if (channelCount == 1) return interleaved
-        val frames = interleaved.size / channelCount
-        return FloatArray(frames) { frame ->
-            var sum = 0f
-            for (channel in 0 until channelCount) {
-                sum += interleaved[frame * channelCount + channel]
+        val totalSamples = buffer.remaining() / sampleBytes
+        val frames = totalSamples / channelCount
+        val pos = buffer.position()
+        val out = if (buffer.hasArray()) {
+            val arr = buffer.array()
+            var bi = buffer.arrayOffset() + pos
+            when (encoding) {
+                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(frames, channelCount) {
+                    val s = ((arr[bi].toInt() and 0xff) or (arr[bi + 1].toInt() shl 8)).toShort()
+                    bi += 2; s / 32768f
+                }
+                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(frames, channelCount) { ((arr[bi++].toInt() and 0xff) - 128) / 128f }
+                else -> decodeFrames(frames, channelCount) {
+                    val bits = (arr[bi].toInt() and 0xff) or ((arr[bi + 1].toInt() and 0xff) shl 8) or
+                        ((arr[bi + 2].toInt() and 0xff) shl 16) or (arr[bi + 3].toInt() shl 24)
+                    bi += 4; Float.fromBits(bits).coerceIn(-1f, 1f)
+                }
             }
-            sum / channelCount
+        } else {
+            when (encoding) {
+                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(frames, channelCount) { buffer.short / 32768f }
+                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(frames, channelCount) { ((buffer.get().toInt() and 0xff) - 128) / 128f }
+                else -> decodeFrames(frames, channelCount) { buffer.float.coerceIn(-1f, 1f) }
+            }
         }
+        buffer.position(pos + totalSamples * sampleBytes)
+        return out
     }
 
-    private fun MediaFormat.intValue(key: String, fallback: Int): Int =
-        if (containsKey(key)) getInteger(key) else fallback
+    private inline fun decodeFrames(frames: Int, channelCount: Int, nextSample: () -> Float): FloatArray {
+        val out = FloatArray(frames)
+        if (channelCount == 1) {
+            for (f in 0 until frames) out[f] = nextSample()
+        } else {
+            for (f in 0 until frames) {
+                var sum = 0f
+                for (c in 0 until channelCount) sum += nextSample()
+                out[f] = sum / channelCount
+            }
+        }
+        return out
+    }
+
+    private fun MediaFormat.intValue(key: String, fallback: Int): Int = if (containsKey(key)) getInteger(key) else fallback
 
     private companion object {
         const val CODEC_TIMEOUT_US = 10_000L
         const val DEFAULT_SAMPLE_RATE = 16_000
+        const val MAX_IDLE_DRAINS_AFTER_EOS = 200
     }
 }

@@ -4,58 +4,48 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-/**
- * Room база данных для приложения AI Voice Notes.
- * Синглтон — одно соединение на всё приложение.
- */
-@Database(entities = [NoteEntity::class], version = 4, exportSchema = false)
-@androidx.room.TypeConverters(Converters::class)
+class Converters {
+    @TypeConverter fun toNoteStatus(value: String) = runCatching { enumValueOf<NoteStatus>(value) }.getOrDefault(NoteStatus.FAILED)
+    @TypeConverter fun fromNoteStatus(value: NoteStatus) = value.name
+}
+
+@Database(entities = [NoteEntity::class], version = 6, exportSchema = false)
+@TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
-    
     abstract fun noteDao(): NoteDao
-    
+
     companion object {
-        @Volatile
-        private var INSTANCE: AppDatabase? = null
-        
-        // Миграция с версии 1 на 2: добавляем поле title
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL("ALTER TABLE notes ADD COLUMN title TEXT NOT NULL DEFAULT ''")
-            }
-        }
-        
-        // Миграция с версии 2 на 3: добавляем поле status
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                // Добавляем колонку status со значением по умолчанию 'SYNCED'
-                database.execSQL("ALTER TABLE notes ADD COLUMN status TEXT NOT NULL DEFAULT 'SYNCED'")
-            }
+        @Volatile private var INSTANCE: AppDatabase? = null
+
+        private fun migration(from: Int, to: Int, sql: String) = object : Migration(from, to) {
+            override fun migrate(database: SupportSQLiteDatabase) = database.execSQL(sql)
         }
 
-        internal val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL(
-                    "ALTER TABLE notes ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0"
-                )
+        private val MIGRATIONS = arrayOf(
+            migration(1, 2, "ALTER TABLE notes ADD COLUMN title TEXT NOT NULL DEFAULT ''"),
+            migration(2, 3, "ALTER TABLE notes ADD COLUMN status TEXT NOT NULL DEFAULT 'SYNCED'"),
+            migration(3, 4, "ALTER TABLE notes ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0"),
+            migration(4, 5, "ALTER TABLE notes ADD COLUMN deletedAt INTEGER DEFAULT NULL"),
+            object : Migration(5, 6) {
+                override fun migrate(database: SupportSQLiteDatabase) {
+                    database.execSQL("ALTER TABLE notes ADD COLUMN cloudOperationKey TEXT")
+                    database.execSQL("ALTER TABLE notes ADD COLUMN processingError TEXT")
+                }
             }
-        }
-        
-        fun getInstance(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "voicenotes_db"
-                )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                    .build()
-                INSTANCE = instance
-                instance
+        )
+
+        fun getInstance(context: Context): AppDatabase =
+            INSTANCE ?: synchronized(this) {
+                INSTANCE ?: builder(context, "voicenotes_db").build().also { INSTANCE = it }
             }
-        }
+
+        internal fun builder(context: Context, databaseName: String): RoomDatabase.Builder<AppDatabase> =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, databaseName)
+                .addMigrations(*MIGRATIONS)
     }
 }

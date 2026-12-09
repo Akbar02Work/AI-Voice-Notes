@@ -8,74 +8,82 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.StatFs
 import androidx.core.app.NotificationCompat
-import androidx.work.CoroutineWorker
-import androidx.work.ForegroundInfo
-import androidx.work.WorkManager
-import androidx.work.WorkerParameters
-import androidx.work.workDataOf
+import androidx.work.*
 import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.R
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
+import com.example.voicenotes.network.NetworkModule
+import java.io.*
 import java.security.MessageDigest
 import kotlin.math.max
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import okhttp3.Request
 
-class LocalModelDownloadWorker(
-    appContext: Context,
-    params: WorkerParameters
-) : CoroutineWorker(appContext, params) {
-    private val client = OkHttpClient()
+class LocalModelDownloadWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     private val archiveExtractor = LocalModelArchiveExtractor()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val modelId = inputData.getString(KEY_MODEL_ID)
-            ?: return@withContext failure("Missing model id")
-        val model = LocalModelCatalog.findById(modelId)
-            ?: return@withContext failure("Unknown model: $modelId")
-
+        val artifactId = inputData.getString(KEY_ARTIFACT_ID)
+            ?: inputData.getString(KEY_MODEL_ID)
+            ?: return@withContext failure("Missing artifact id")
+        val artifact = LocalModelCatalog.findArtifact(artifactId)
+            ?: return@withContext failure("Unknown artifact: $artifactId")
         try {
-            setForeground(foregroundInfo(model, 0))
-            val staging = LocalModelManager.stagingDirectory(applicationContext, model)
-            staging.mkdirs()
-            checkFreeSpace(model, staging)
-
-            downloadArchive(model, staging)
-            updateProgress(model, model.downloadSizeBytes, STAGE_VERIFYING)
-            setForeground(foregroundInfo(model, 100, verifying = true))
-            archiveExtractor.extract(
-                archiveFile = File(staging, model.archive.name),
-                outputDirectory = staging,
-                rootDirectory = model.archive.rootDirectory,
-                expectedFiles = model.files
-            )
-            model.files.forEach { file ->
-                if (!isValid(File(staging, file.name), file)) {
-                    throw IOException("Checksum verification failed for ${file.name}")
+            trySetForeground(foregroundInfo(artifact, 0))
+            val staging = LocalModelManager.stagingDirectory(applicationContext, artifact).apply { mkdirs() }
+            checkFreeSpace(artifact, staging)
+            when (val source = artifact.source) {
+                is ArtifactDownloadSource.TarBz2Archive -> {
+                    downloadSingleFile(
+                        artifact = artifact,
+                        staging = staging,
+                        fileName = source.archive.name,
+                        url = source.archive.url,
+                        expectedSize = source.archive.sizeBytes,
+                        expectedSha256 = source.archive.sha256,
+                        bytesCompletedBefore = 0L
+                    )
+                    updateProgress(artifact, artifact.downloadSizeBytes, STAGE_VERIFYING)
+                    trySetForeground(foregroundInfo(artifact, 100, verifying = true))
+                    archiveExtractor.extract(
+                        File(staging, source.archive.name),
+                        staging,
+                        source.archive.rootDirectory,
+                        artifact.files
+                    )
+                    File(staging, source.archive.name).delete()
+                }
+                is ArtifactDownloadSource.DirectFiles -> {
+                    if (artifact.legacyRevisions.isNotEmpty()) {
+                        // This model used to ship as an archive with identical installed weights.
+                        staging.listFiles()?.filter {
+                            it.name.endsWith(".tar.bz2") || it.name.endsWith(".tar.bz2.part")
+                        }?.forEach { it.delete() }
+                    }
+                    var completedBytes = 0L
+                    for (file in source.files) {
+                        val url = file.downloadUrl
+                            ?: throw IOException("Missing download URL for ${file.name}")
+                        downloadSingleFile(
+                            artifact = artifact,
+                            staging = staging,
+                            fileName = file.name,
+                            url = url,
+                            expectedSize = file.sizeBytes,
+                            expectedSha256 = file.sha256,
+                            bytesCompletedBefore = completedBytes
+                        )
+                        completedBytes += file.sizeBytes
+                    }
+                    updateProgress(artifact, artifact.downloadSizeBytes, STAGE_VERIFYING)
+                    trySetForeground(foregroundInfo(artifact, 100, verifying = true))
                 }
             }
-            File(staging, model.archive.name).delete()
-
-            writeMetadata(model, staging)
-            installAtomically(model, staging)
-            Result.success(
-                workDataOf(
-                    KEY_MODEL_ID to model.id,
-                    KEY_PROGRESS to 100
-                )
-            )
+            currentCoroutineContext().ensureActive()
+            writeMetadata(artifact, staging)
+            currentCoroutineContext().ensureActive()
+            installAtomically(artifact, staging)
+            Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -83,259 +91,232 @@ class LocalModelDownloadWorker(
         }
     }
 
-    private suspend fun downloadArchive(
-        model: LocalModelInfo,
-        staging: File
+    private suspend fun downloadSingleFile(
+        artifact: LocalModelArtifact,
+        staging: File,
+        fileName: String,
+        url: String,
+        expectedSize: Long,
+        expectedSha256: String,
+        bytesCompletedBefore: Long
     ) {
-        val archive = model.archive
-        val complete = File(staging, archive.name)
-        if (complete.length() == archive.sizeBytes && sha256(complete) == archive.sha256) return
+        val complete = File(staging, fileName)
+        if (complete.isFile && complete.length() == expectedSize && fileSha256(complete) == expectedSha256) {
+            updateProgress(artifact, bytesCompletedBefore + expectedSize, STAGE_DOWNLOADING)
+            return
+        }
         complete.delete()
-
-        val partial = File(staging, "${archive.name}.part")
-        if (partial.length() > archive.sizeBytes) partial.delete()
-        if (partial.length() == archive.sizeBytes) {
-            if (sha256(partial) == archive.sha256) {
+        val partial = File(staging, "$fileName.part")
+        if (partial.length() > expectedSize) partial.delete()
+        if (partial.isFile && partial.length() == expectedSize) {
+            if (fileSha256(partial) == expectedSha256) {
                 moveFile(partial, complete)
+                updateProgress(artifact, bytesCompletedBefore + expectedSize, STAGE_DOWNLOADING)
                 return
             }
             partial.delete()
         }
 
         var offset = partial.length()
-        val request = Request.Builder()
-            .url(archive.url)
+        val request = Request.Builder().url(url)
             .header("User-Agent", "AIVoiceNotes/${BuildConfig.VERSION_NAME}")
-            .apply {
-                if (offset > 0) header("Range", "bytes=$offset-")
-            }
+            .apply { if (offset > 0) header("Range", "bytes=$offset-") }
             .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} while downloading ${archive.name}")
-            }
-            val append = offset > 0 && response.code == 206
-            if (offset > 0 && !append) {
-                partial.delete()
-                offset = 0
-            }
-            val body = response.body ?: throw IOException("Empty response for ${archive.name}")
-            FileOutputStream(partial, append).use { output ->
-                body.byteStream().use { input ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var lastReportedPercent = -1
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        offset += count
-                        if (offset > archive.sizeBytes) {
-                            throw IOException("${archive.name} is larger than its manifest size")
+        val call = NetworkModule.okHttpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
+            if (it is CancellationException) call.cancel()
+        }
+        var streamDigest: MessageDigest? = null
+        try {
+            call.execute().use { response ->
+                if (response.code == 416) {
+                    partial.delete()
+                    throw IOException("HTTP 416 while downloading $fileName; reset partial file")
+                }
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code} while downloading $fileName")
+                }
+                val contentRange = response.header("Content-Range")
+                if (response.code == 206 && contentRange != null && !contentRange.startsWith("bytes $offset-")) {
+                    partial.delete()
+                    throw IOException("Unexpected Content-Range '$contentRange' for offset $offset")
+                }
+                val validResume = offset > 0 && response.code == 206
+                if (offset > 0 && !validResume) {
+                    partial.delete()
+                    offset = 0
+                }
+                if (offset == 0L) streamDigest = MessageDigest.getInstance("SHA-256")
+                val body = response.body ?: throw IOException("Empty response for $fileName")
+                FileOutputStream(partial, validResume).use { output ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(IO_BUFFER_SIZE)
+                        var lastPct = -1
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            streamDigest?.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                            offset += count
+                            if (offset > expectedSize) {
+                                throw IOException("$fileName is larger than its manifest size")
+                            }
+                            val totalDownloaded = bytesCompletedBefore + offset
+                            val pct = LocalModelManager.progressPercent(totalDownloaded, artifact.downloadSizeBytes, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                updateProgress(artifact, totalDownloaded, STAGE_DOWNLOADING)
+                                trySetForeground(foregroundInfo(artifact, pct))
+                            }
                         }
-                        val percent = ((offset * 100) / model.downloadSizeBytes).toInt()
-                        if (percent != lastReportedPercent) {
-                            lastReportedPercent = percent
-                            updateProgress(model, offset, STAGE_DOWNLOADING)
-                            setForeground(foregroundInfo(model, percent))
-                        }
+                        output.fd.sync()
                     }
-                    output.fd.sync()
                 }
             }
+        } finally {
+            cancelHandle.dispose()
         }
 
-        if (partial.length() != archive.sizeBytes) {
-            throw IOException(
-                "Incomplete ${archive.name}: ${partial.length()} of ${archive.sizeBytes} bytes"
-            )
+        if (partial.length() != expectedSize) {
+            throw IOException("Incomplete $fileName: ${partial.length()} of $expectedSize bytes")
         }
-        if (sha256(partial) != archive.sha256) {
+        val actualSha = streamDigest?.let { bytesToHex(it.digest()) } ?: fileSha256(partial)
+        if (actualSha != expectedSha256) {
             partial.delete()
-            throw IOException("Checksum verification failed for ${archive.name}")
+            throw IOException("Checksum verification failed for $fileName")
         }
         moveFile(partial, complete)
     }
 
-    private fun checkFreeSpace(model: LocalModelInfo, staging: File) {
-        val remaining = model.downloadSizeBytes - existingBytes(model, staging)
-        val safetyMargin = max(200L * 1024 * 1024, model.downloadSizeBytes * 15 / 100)
+    private fun checkFreeSpace(artifact: LocalModelArtifact, staging: File) {
+        val alreadyStaged = LocalModelManager.stagingBytes(artifact, staging)
+        val remaining = (artifact.downloadSizeBytes - alreadyStaged).coerceAtLeast(0L)
+        val extraInstallOverhead = when (artifact.source) {
+            is ArtifactDownloadSource.TarBz2Archive -> artifact.installedSizeBytes
+            is ArtifactDownloadSource.DirectFiles -> 0L
+        }
+        val safetyBuffer = max(150L * 1024 * 1024, artifact.downloadSizeBytes * 10 / 100)
+        val required = remaining + extraInstallOverhead + safetyBuffer
         val available = StatFs(applicationContext.filesDir.absolutePath).availableBytes
-        val required = remaining + model.installedSizeBytes + safetyMargin
         if (available < required) {
-            throw IOException(
-                "Not enough storage. Free at least " +
-                    formatMegabytes(required - available) + " more."
-            )
+            throw IOException("Not enough storage. Free at least ${(required - available + 1_048_575) / 1_048_576} MB more.")
         }
     }
 
-    private fun existingBytes(model: LocalModelInfo, staging: File): Long {
-        val complete = File(staging, model.archive.name)
-        val partial = File(staging, "${model.archive.name}.part")
-        return when {
-            complete.length() == model.archive.sizeBytes -> model.archive.sizeBytes
-            partial.exists() -> partial.length().coerceAtMost(model.archive.sizeBytes)
-            else -> 0L
-        }
-    }
-
-    private suspend fun updateProgress(model: LocalModelInfo, bytes: Long, stage: String) {
-        val percent = ((bytes * 100) / model.downloadSizeBytes).toInt().coerceIn(0, 100)
-        setProgress(
-            workDataOf(
-                KEY_MODEL_ID to model.id,
-                KEY_PROGRESS to percent,
-                KEY_DOWNLOADED_BYTES to bytes,
-                KEY_STAGE to stage
-            )
+    private suspend fun updateProgress(artifact: LocalModelArtifact, bytes: Long, stage: String) = setProgress(
+        workDataOf(
+            KEY_ARTIFACT_ID to artifact.id,
+            KEY_MODEL_ID to artifact.id,
+            KEY_PROGRESS to LocalModelManager.progressPercent(bytes, artifact.downloadSizeBytes, 100),
+            KEY_DOWNLOADED_BYTES to bytes,
+            KEY_STAGE to stage
         )
-    }
+    )
 
-    private fun isValid(file: File, expected: LocalModelFile): Boolean =
-        file.isFile && file.length() == expected.sizeBytes && sha256(file) == expected.sha256
-
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun writeMetadata(model: LocalModelInfo, staging: File) {
+    private fun writeMetadata(artifact: LocalModelArtifact, staging: File) {
         File(staging, "LICENSE.txt").writeText(
-            "Model license: ${model.license}\n" +
-                "Source model: ${model.huggingFaceUrl}\n" +
-                "Converted ONNX artifacts: ${model.huggingFaceUrl}\n"
+            "Model license: ${artifact.license}\nSource page: ${artifact.sourcePageUrl}\nRevision: ${artifact.revision}\n"
         )
         val manifest = buildJsonObject {
-            put("id", model.id)
-            put("version", model.version)
-            put("runtime", "sherpa-onnx")
-            put("format", "onnx")
-            put("task", "stt")
-            put("languages", JsonArray(listOf(JsonPrimitive("ru"))))
-            put("downloadSizeBytes", model.downloadSizeBytes)
-            put("installedSizeBytes", model.installedSizeBytes)
-            put("minRamMb", model.minRamMb)
-            put("recommendedRamMb", model.recommendedRamMb)
-            put("license", model.license)
-            put("revision", model.revision)
-            put("archiveSha256", model.archive.sha256)
-            put(
-                "files",
-                JsonArray(
-                    model.files.map { file ->
-                        JsonObject(
-                            mapOf(
-                                "name" to JsonPrimitive(file.name),
-                                "sizeBytes" to JsonPrimitive(file.sizeBytes),
-                                "sha256" to JsonPrimitive(file.sha256)
-                            )
-                        )
-                    }
+            put("id", artifact.id)
+            put("kind", artifact.kind.name)
+            put("version", artifact.version)
+            put("revision", artifact.revision)
+            put("downloadSizeBytes", artifact.downloadSizeBytes)
+            put("installedSizeBytes", artifact.installedSizeBytes)
+            put("license", artifact.license)
+            put("files", JsonArray(artifact.files.map { f ->
+                JsonObject(
+                    mapOf(
+                        "name" to JsonPrimitive(f.name),
+                        "sizeBytes" to JsonPrimitive(f.sizeBytes),
+                        "sha256" to JsonPrimitive(f.sha256)
+                    )
                 )
-            )
+            }))
         }
         File(staging, "manifest.json").writeText(manifest.toString())
-        File(staging, "installed.marker").writeText(model.revision)
+        File(staging, "installed.marker").writeText(artifact.revision)
     }
 
-    private fun installAtomically(model: LocalModelInfo, staging: File) {
-        val destination = LocalModelManager.installedDirectory(applicationContext, model)
-        if (LocalModelManager.isInstalled(model, destination)) {
+    private fun installAtomically(artifact: LocalModelArtifact, staging: File) {
+        val dest = LocalModelManager.installedDirectory(applicationContext, artifact)
+        if (LocalModelManager.isArtifactInstalled(artifact, dest)) {
             staging.deleteRecursively()
             return
         }
-        val backup = File(destination.parentFile, "${destination.name}.previous")
-        backup.deleteRecursively()
-        if (destination.exists() && !destination.renameTo(backup)) {
+        val backup = File(dest.parentFile, "${dest.name}.previous").apply { deleteRecursively() }
+        if (dest.exists() && !dest.renameTo(backup)) {
             throw IOException("Unable to replace the previous model installation")
         }
-        if (!staging.renameTo(destination)) {
-            backup.renameTo(destination)
+        if (!staging.renameTo(dest)) {
+            backup.renameTo(dest)
             throw IOException("Unable to install the verified model")
         }
         backup.deleteRecursively()
-        File(destination.parentFile, ".paused").delete()
+        File(dest.parentFile, ".paused").delete()
     }
 
     private fun moveFile(source: File, destination: File) {
         destination.delete()
-        if (!source.renameTo(destination)) {
-            throw IOException("Unable to install ${destination.name}")
-        }
+        if (!source.renameTo(destination)) throw IOException("Unable to install ${destination.name}")
     }
 
-    private fun foregroundInfo(
-        model: LocalModelInfo,
-        progress: Int,
-        verifying: Boolean = false
-    ): ForegroundInfo {
-        createNotificationChannel()
-        val cancelIntent = WorkManager.getInstance(applicationContext)
-            .createCancelPendingIntent(id)
-        val title = applicationContext.getString(R.string.local_download_notification_title)
+    private fun foregroundInfo(artifact: LocalModelArtifact, progress: Int, verifying: Boolean = false): ForegroundInfo {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            (applicationContext.getSystemService(Service.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    applicationContext.getString(R.string.local_download_channel_name),
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
+        }
+        val clamped = progress.coerceIn(0, 100)
         val content = if (verifying) {
             applicationContext.getString(R.string.local_download_verifying)
         } else {
             applicationContext.getString(
                 R.string.local_download_notification_progress,
-                applicationContext.getString(model.nameRes),
-                progress.coerceIn(0, 100)
+                applicationContext.getString(artifact.nameRes),
+                clamped
             )
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
+            .setContentTitle(applicationContext.getString(R.string.local_download_notification_title))
             .setContentText(content)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .setProgress(100, progress.coerceIn(0, 100), verifying)
+            .setProgress(100, clamped, verifying)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 applicationContext.getString(R.string.local_model_cancel),
-                cancelIntent
+                WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
             )
             .build()
+        val nid = NOTIFICATION_ID_BASE + (artifact.id.hashCode() and 0x7FFF)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
+            ForegroundInfo(nid, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(nid, notification)
         }
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = applicationContext.getSystemService(Service.NOTIFICATION_SERVICE)
-            as NotificationManager
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                applicationContext.getString(R.string.local_download_channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            )
-        )
+    private suspend fun trySetForeground(info: ForegroundInfo) {
+        try {
+            setForeground(info)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
-    private fun failure(message: String): Result =
-        Result.failure(workDataOf(KEY_ERROR to message.take(500)))
-
-    private fun formatMegabytes(bytes: Long): String =
-        "${(bytes + 1024 * 1024 - 1) / (1024 * 1024)} MB"
+    private fun failure(message: String) = Result.failure(workDataOf(KEY_ERROR to message.take(500)))
 
     companion object {
+        const val KEY_ARTIFACT_ID = "artifact_id"
         const val KEY_MODEL_ID = "model_id"
         const val KEY_PROGRESS = "progress"
         const val KEY_DOWNLOADED_BYTES = "downloaded_bytes"
@@ -343,8 +324,7 @@ class LocalModelDownloadWorker(
         const val KEY_ERROR = "error"
         const val STAGE_DOWNLOADING = "downloading"
         const val STAGE_VERIFYING = "verifying"
-
         private const val CHANNEL_ID = "offline_model_downloads"
-        private const val NOTIFICATION_ID = 4307
+        private const val NOTIFICATION_ID_BASE = 4307
     }
 }

@@ -1,90 +1,38 @@
 package com.example.voicenotes.ai
 
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
-/**
- * Enum провайдеров AI.
- */
-enum class AiProvider {
-    GEMINI,
-    OPENAI,
-    GROQ
-}
+enum class InferenceMode { CLOUD, LOCAL }
 
-/**
- * Возможности провайдера, которые используются UI и orchestration-слоем.
- */
-data class AiCapabilities(
-    val supportsAudio: Boolean,
-    val supportsSummarize: Boolean
-)
-
-/**
- * Модель, реально доступная для введённого API ключа.
- */
-data class AiModel(
-    val id: String,
-    val displayName: String = id
-)
-
-data class AvailableAiModels(
-    val transcription: List<AiModel>,
-    val summarization: List<AiModel>
-)
-
-/**
- * Входное аудио. Провайдер сам решает, как отправить файл: inline Base64 или multipart.
- */
 data class AudioInput(val file: File)
+data class AiSummary(val title: String, val summary: String)
 
-/**
- * Результат текстового этапа.
- */
-data class AiSummary(
-    val title: String,
-    val summary: String
-)
+private val lenientJson = Json { isLenient = true; ignoreUnknownKeys = true }
+private val FENCE_START = Regex("^```[a-zA-Z0-9_-]*\\s*")
+private val FENCE_END = Regex("\\s*```$")
 
-/**
- * Интерфейс AI сервиса (Strategy Pattern).
- * Retrofit-детали остаются внутри реализации провайдера.
- */
-interface AiService {
-    val provider: AiProvider
-    val capabilities: AiCapabilities
-
-    suspend fun getAvailableModels(apiKey: String): AvailableAiModels
-
-    suspend fun transcribe(
-        audio: AudioInput,
-        apiKey: String,
-        modelId: String
-    ): String
-
-    suspend fun summarize(
-        text: String,
-        apiKey: String,
-        modelId: String
-    ): AiSummary
+internal fun parseAiResponse(raw: String): AiSummary {
+    val trimmed = raw.trim()
+    val unfenced = trimmed.replace(FENCE_START, "").replace(FENCE_END, "").trim()
+    val candidate = extractJsonObject(unfenced) ?: unfenced
+    return runCatching {
+        val obj = lenientJson.parseToJsonElement(candidate) as? JsonObject
+            ?: return AiSummary("Voice note", trimmed.take(200))
+        val title = obj.stringField("title")?.takeIf(String::isNotBlank) ?: "Voice note"
+        val summary = obj.stringField("summary")?.takeIf(String::isNotBlank)
+            ?: candidate.take(200).ifBlank { trimmed.take(200) }
+        AiSummary(title, summary)
+    }.getOrElse { AiSummary("Voice note", trimmed.take(200)) }
 }
 
-/**
- * Исключение при отсутствии API ключа.
- */
-class MissingApiKeyException(val provider: AiProvider) :
-    Exception("API key for ${provider.name} is not configured")
+private fun JsonObject.stringField(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
 
-/**
- * Ошибка ответа AI API с кодом/сообщением для ErrorHandler.
- */
-class AiApiException(
-    message: String,
-    val code: Int? = null,
-    val provider: AiProvider? = null,
-    cause: Throwable? = null
-) : Exception(message, cause)
-
-/**
- * Выбранная модель или провайдер не поддерживает требуемый этап.
- */
-class ProviderMisconfiguredException(message: String) : Exception(message)
+private fun extractJsonObject(text: String): String? {
+    val start = text.indexOf('{')
+    val end = text.lastIndexOf('}')
+    return if (start >= 0 && end > start) text.substring(start, end + 1) else null
+}

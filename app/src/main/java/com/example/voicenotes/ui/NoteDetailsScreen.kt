@@ -1,573 +1,845 @@
 package com.example.voicenotes.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.voicenotes.NoteUi
 import com.example.voicenotes.R
+import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.buildNoteExportText
+import com.example.voicenotes.data.NoteRepository
+import com.example.voicenotes.data.NoteProcessingProgress
 import com.example.voicenotes.data.NoteStatus
+import com.example.voicenotes.data.ProcessingStage
+import com.example.voicenotes.resolveDisplayTitle
+import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
-import com.example.voicenotes.util.AudioPlayerState
+import com.example.voicenotes.util.AudioDurationCache
+import com.example.voicenotes.util.AudioPlayer
+import com.example.voicenotes.util.AudioWaveformExtractor
 import com.example.voicenotes.util.ErrorHandler
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteDetailsScreen(
     onBackClick: () -> Unit,
+    onSettingsClick: () -> Unit = {},
     viewModel: NoteDetailsViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val playerState by viewModel.audioPlayer.playerState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val processingStages by NoteProcessingProgress.stages.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     val spacing = MaterialTheme.spacing
+    val cs = MaterialTheme.colorScheme
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val compactHeight = isCompactTopBarHeight()
+    val exportText = rememberNoteTextExporter(snackbarHostState)
 
+    var overflowExpanded by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var showTrashDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.error) {
-        uiState.error?.let { error ->
-            snackbarHostState.showSnackbar(
-                message = ErrorHandler.getLocalizedMessage(context, error),
-                duration = SnackbarDuration.Short
-            )
+        uiState.error?.let {
+            snackbarHostState.showSnackbar(ErrorHandler.getLocalizedMessage(context, it), duration = SnackbarDuration.Short)
             viewModel.clearError()
         }
     }
+    LaunchedEffect(uiState.isDeleted) { if (uiState.isDeleted) onBackClick() }
 
-    LaunchedEffect(uiState.isDeleted) {
-        if (uiState.isDeleted) {
-            onBackClick()
+    val note = uiState.note
+    val displayTitle = note?.let { resolveDisplayTitle(it) }.orEmpty()
+
+    fun showCopiedSnackbar(messageRes: Int) {
+        // Android 13+ shows its own clipboard confirmation.
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.S_V2) return
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(context.getString(messageRes), duration = SnackbarDuration.Short)
         }
     }
 
-    if (showEditDialog) {
-        var newTitle by remember { mutableStateOf(uiState.note?.title ?: "") }
-        AlertDialog(
-            onDismissRequest = { showEditDialog = false },
-            title = { Text(stringResource(R.string.edit_title_dialog_title)) },
-            text = {
-                OutlinedTextField(
-                    value = newTitle,
-                    onValueChange = { newTitle = it },
-                    label = { Text(stringResource(R.string.edit_title_dialog_label)) },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newTitle.isNotBlank()) {
-                        viewModel.updateTitle(newTitle)
-                        showEditDialog = false
-                    }
-                }) {
-                    Text(stringResource(R.string.common_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
+    if (showEditDialog && note != null) {
+        RenameNoteDialog(
+            initialTitle = if (NoteRepository.isPlaceholderTitle(note.title)) "" else note.title,
+            onDismiss = { showEditDialog = false },
+            onSave = { title ->
+                viewModel.updateTitle(title)
+                showEditDialog = false
             }
         )
     }
 
-    if (showDeleteDialog) {
+    if (showTrashDialog && note != null) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text(stringResource(R.string.common_delete)) },
-            text = { Text(stringResource(R.string.cd_delete_note)) },
+            onDismissRequest = { showTrashDialog = false },
+            icon = { Icon(Icons.Outlined.DeleteOutline, null, tint = cs.error) },
+            title = { Text(stringResource(R.string.note_details_trash_dialog_title)) },
+            text = { Text(stringResource(R.string.note_details_trash_dialog_message, displayTitle)) },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
-                        viewModel.deleteNote()
-                        showDeleteDialog = false
+                        showTrashDialog = false
+                        viewModel.moveToTrash()
                     },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
+                    shape = AIVoiceNotesPillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.errorContainer,
+                        contentColor = cs.onErrorContainer
                     )
                 ) {
-                    Text(stringResource(R.string.common_delete))
+                    Text(stringResource(R.string.notes_action_move_to_trash))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
+                TextButton(onClick = { showTrashDialog = false }) {
                     Text(stringResource(R.string.common_cancel))
                 }
-            }
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = cs.surfaceContainerHigh
         )
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier.adaptiveTopBarNestedScroll(scrollBehavior, compactHeight),
+        containerColor = cs.surface,
+        snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
-            LargeTopAppBar(
-                title = {
-                    Text(
-                        text = uiState.note?.title ?: "",
-                        maxLines = 2
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.note_details_back)
-                        )
-                    }
-                },
+            AdaptiveCollapsingTopBar(
+                title = displayTitle,
+                scrollBehavior = scrollBehavior,
+                onBackClick = onBackClick,
+                maxLines = 2,
                 actions = {
-                    if (uiState.note != null) {
-                        IconButton(
-                            onClick = { showEditDialog = true },
-                            enabled = uiState.note?.status == NoteStatus.SYNCED
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = stringResource(R.string.note_details_edit)
+                    if (note != null) {
+                        val shareChooserTitle = stringResource(R.string.notes_action_share)
+                        Box {
+                            HeaderPillIconButton(
+                                icon = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.cd_more_options),
+                                onClick = { overflowExpanded = true }
                             )
-                        }
-                        IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = stringResource(R.string.common_delete),
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                            // Same actions, in the same order, as the long-press sheet in the list.
+                            AppOverflowMenu(
+                                expanded = overflowExpanded,
+                                onDismissRequest = { overflowExpanded = false }
+                            ) {
+                                AppOverflowMenuItem(
+                                    text = stringResource(if (note.isPinned) R.string.notes_list_unpin else R.string.notes_list_pin),
+                                    icon = if (note.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.togglePin()
+                                    }
+                                )
+                                AppOverflowMenuItem(
+                                    text = stringResource(R.string.notes_action_rename),
+                                    icon = Icons.Outlined.Edit,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        showEditDialog = true
+                                    }
+                                )
+                                AppOverflowMenuItem(
+                                    text = stringResource(R.string.notes_action_share),
+                                    icon = Icons.Outlined.Share,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note), shareChooserTitle)
+                                    }
+                                )
+                                AppOverflowMenuItem(
+                                    text = stringResource(R.string.notes_action_copy),
+                                    icon = Icons.Outlined.ContentCopy,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        clipboard.setText(AnnotatedString(buildNoteExportText(displayTitle, note)))
+                                        showCopiedSnackbar(R.string.notes_copied_snackbar)
+                                    }
+                                )
+                                AppOverflowMenuItem(
+                                    text = stringResource(R.string.note_details_action_export_txt),
+                                    icon = Icons.Outlined.FileDownload,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        exportText(displayTitle, buildNoteExportText(displayTitle, note))
+                                    }
+                                )
+                                reprocessLabelRes(note.status)?.let { labelRes ->
+                                    AppOverflowMenuItem(
+                                        text = stringResource(labelRes),
+                                        icon = Icons.Default.Refresh,
+                                        onClick = {
+                                            overflowExpanded = false
+                                            viewModel.retryNote()
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                                AppOverflowMenuItem(
+                                    text = stringResource(R.string.notes_action_move_to_trash),
+                                    icon = Icons.Outlined.Delete,
+                                    tint = cs.error,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        showTrashDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
-                },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                )
+                }
             )
         }
-    ) { paddingValues ->
+    ) { padding ->
         when {
-            uiState.isLoading -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
+            uiState.isLoading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
+            note == null -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) {
+                Text(stringResource(R.string.note_details_not_found), style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
             }
-            uiState.note != null -> {
-                val note = uiState.note!!
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues)
-                        .verticalScroll(rememberScrollState())
-                        .padding(spacing.medium)
+            else -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.screenHorizontal, vertical = spacing.small),
+                verticalArrangement = Arrangement.spacedBy(spacing.large)
+            ) {
+                val isProcessing = note.status == NoteStatus.PROCESSING
+                val stage = processingStages[note.id]
+
+                // Metadata row (date + optional pin)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (note.status != NoteStatus.SYNCED) {
-                        NoteDetailsStatusBanner(
-                            status = note.status,
-                            detail = note.summary.takeIf { it.isNotBlank() },
-                            onRetry = viewModel::retryNote
+                    if (note.isPinned) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = stringResource(R.string.notes_section_pinned),
+                            modifier = Modifier.size(14.dp),
+                            tint = cs.primary
                         )
-                        Spacer(modifier = Modifier.height(spacing.large))
                     }
-
-                    AudioPlayerCard(
-                        playerState = playerState,
-                        onPlayPause = {
-                            if (playerState.isPlaying) {
-                                viewModel.audioPlayer.pause()
-                            } else {
-                                if (playerState.currentPosition > 0 &&
-                                    playerState.currentPosition < playerState.duration
-                                ) {
-                                    viewModel.audioPlayer.resume()
-                                } else {
-                                    viewModel.playAudio()
-                                }
-                            }
-                        },
-                        onSeek = { position ->
-                            viewModel.audioPlayer.seekTo(position.toInt())
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(spacing.large))
-
                     Text(
-                        text = stringResource(R.string.note_details_summary),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        text = note.formattedDate,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(spacing.small))
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                }
+
+                // 1. Audio player ALWAYS above status/error card
+                AudioPlayerCard(
+                    audioPlayer = viewModel.audioPlayer,
+                    waveform = uiState.waveform,
+                    onPlayFromStart = viewModel::playAudio
+                )
+
+                // 2. Calm status / error card (if not SYNCED)
+                if (note.status != NoteStatus.SYNCED) {
+                    CalmNoteStatusSection(
+                        note = note,
+                        stage = stage,
+                        inferenceMode = uiState.inferenceMode,
+                        hasLocalModelSelected = uiState.hasLocalModelSelected,
+                        onRetry = viewModel::retryNote,
+                        onRetryLocally = viewModel::retryNoteLocally,
+                        onOpenSettings = onSettingsClick
+                    )
+                }
+
+                // 3. Summary and transcription stacked: the AI summary can always be checked against
+                // the words that were actually said, without switching tabs.
+                val summaryReady = note.summary.isNotBlank() &&
+                    (note.status == NoteStatus.SYNCED || note.processingError != null)
+                val transcriptionReady = note.rawText.isNotBlank()
+
+                if (summaryReady || isProcessing) {
+                    NoteTextSection(
+                        title = stringResource(R.string.note_details_summary),
+                        icon = Icons.Outlined.AutoAwesome,
+                        copyText = note.summary.trim().takeIf { summaryReady && !isProcessing },
+                        copyDescription = stringResource(R.string.cd_copy_summary),
+                        onCopied = { showCopiedSnackbar(R.string.note_details_summary_copied) },
+                        resetKey = note.id
                     ) {
-                        when {
-                            note.status == NoteStatus.PROCESSING -> {
-                                Row(
-                                    modifier = Modifier.padding(spacing.medium),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(spacing.small)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.secondaryContainer,
+                            contentColor = cs.onSecondaryContainer
+                        ) {
+                            Box(Modifier.fillMaxWidth().padding(spacing.large)) {
+                                if (isProcessing && stage == ProcessingStage.SUMMARIZING) {
+                                    ProcessingRow(processingStageLabel(stage), cs.onSecondaryContainer)
+                                } else if (isProcessing) {
+                                    // The summary starts once the transcript exists; no spinner until then.
                                     Text(
-                                        text = stringResource(R.string.note_status_processing),
+                                        text = stringResource(R.string.note_details_content_pending),
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        color = cs.onSecondaryContainer.copy(alpha = 0.72f)
                                     )
+                                } else {
+                                    SelectionContainer {
+                                        Text(
+                                            text = note.summary,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = cs.onSecondaryContainer
+                                        )
+                                    }
                                 }
                             }
-                            note.status == NoteStatus.SYNCED -> {
-                                Text(
-                                    text = note.summary,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(spacing.medium),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                            else -> {
-                                Text(
+                        }
+                        if (summaryReady && !isProcessing) {
+                            Text(
+                                text = stringResource(R.string.note_details_ai_disclaimer),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                NoteTextSection(
+                    title = stringResource(R.string.note_details_transcription),
+                    icon = Icons.AutoMirrored.Outlined.Notes,
+                    copyText = note.rawText.trim().takeIf { transcriptionReady },
+                    copyDescription = stringResource(R.string.cd_copy_transcription),
+                    onCopied = { showCopiedSnackbar(R.string.note_details_transcription_copied) },
+                    resetKey = note.id
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
+                        color = cs.surfaceContainerLow,
+                        contentColor = cs.onSurface,
+                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+                    ) {
+                        Box(Modifier.fillMaxWidth().padding(spacing.large)) {
+                            when {
+                                isProcessing && !transcriptionReady ->
+                                    ProcessingRow(processingStageLabel(stage), cs.onSurfaceVariant)
+                                transcriptionReady -> SelectionContainer {
+                                    Text(
+                                        text = note.rawText,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = cs.onSurface
+                                    )
+                                }
+                                else -> Text(
                                     text = stringResource(R.string.note_details_content_pending),
                                     style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.padding(spacing.medium),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    color = cs.onSurfaceVariant
                                 )
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(spacing.large))
-
-                    Text(
-                        text = stringResource(R.string.note_details_transcription),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(spacing.small))
-                    when {
-                        note.status == NoteStatus.PROCESSING && note.rawText.isBlank() -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.small)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Text(
-                                    text = stringResource(R.string.notes_list_processing),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        note.rawText.isNotBlank() -> {
-                            Text(
-                                text = note.rawText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = stringResource(R.string.note_details_content_pending),
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.fillMaxWidth(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(80.dp))
                 }
-            }
-            else -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.note_details_not_found),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+
+                Spacer(Modifier.height(spacing.huge))
             }
         }
     }
 }
 
+/** Section heading with an inline copy action, followed by the section body. */
 @Composable
-private fun NoteDetailsStatusBanner(
-    status: NoteStatus,
-    detail: String?,
-    onRetry: () -> Unit
+private fun NoteTextSection(
+    title: String,
+    icon: ImageVector,
+    copyText: String?,
+    copyDescription: String,
+    onCopied: () -> Unit,
+    resetKey: Any,
+    content: @Composable ColumnScope.() -> Unit
 ) {
-    val spacing = MaterialTheme.spacing
-    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var copied by remember(resetKey) { mutableStateOf(false) }
+    var resetJob by remember(resetKey) { mutableStateOf<Job?>(null) }
 
-    val container: androidx.compose.ui.graphics.Color
-    val onContainer: androidx.compose.ui.graphics.Color
-    val labelRes: Int
-    val showRetry: Boolean
-    when (status) {
-        NoteStatus.PROCESSING -> {
-            container = MaterialTheme.colorScheme.primaryContainer
-            onContainer = MaterialTheme.colorScheme.onPrimaryContainer
-            labelRes = R.string.note_status_processing
-            showRetry = false
+    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, null, Modifier.size(18.dp), tint = cs.primary)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            CopyTextButton(
+                enabled = copyText != null,
+                copied = copied,
+                contentDescription = copyDescription,
+                onClick = {
+                    val text = copyText ?: return@CopyTextButton
+                    clipboard.setText(AnnotatedString(text))
+                    copied = true
+                    resetJob?.cancel()
+                    resetJob = scope.launch {
+                        delay(1_500L)
+                        copied = false
+                    }
+                    onCopied()
+                }
+            )
         }
-        NoteStatus.DRAFT -> {
-            container = MaterialTheme.colorScheme.tertiaryContainer
-            onContainer = MaterialTheme.colorScheme.onTertiaryContainer
-            labelRes = R.string.note_status_draft
-            showRetry = true
-        }
-        NoteStatus.FAILED -> {
-            container = MaterialTheme.colorScheme.errorContainer
-            onContainer = MaterialTheme.colorScheme.onErrorContainer
-            labelRes = R.string.note_status_failed
-            showRetry = true
-        }
-        NoteStatus.SYNCED -> return
+        content()
     }
+}
+
+@Composable
+private fun CopyTextButton(
+    enabled: Boolean,
+    copied: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (copied) cs.primaryContainer else cs.surfaceContainerHigh,
+        animationSpec = AIVoiceNotesMotion.fadeTween(),
+        label = "copy_btn_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (copied) cs.onPrimaryContainer else cs.onSurface,
+        animationSpec = AIVoiceNotesMotion.fadeTween(),
+        label = "copy_btn_fg"
+    )
+    FilledTonalIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(40.dp),
+        shape = CircleShape,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = cs.surfaceContainer,
+            disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.38f)
+        )
+    ) {
+        AnimatedContent(
+            targetState = copied,
+            transitionSpec = {
+                (fadeIn(AIVoiceNotesMotion.fadeTween()) + scaleIn(initialScale = 0.8f)) togetherWith
+                    (fadeOut(AIVoiceNotesMotion.fadeTween()) + scaleOut(targetScale = 0.8f))
+            },
+            label = "copy_icon_state"
+        ) { isCopied ->
+            Icon(
+                imageVector = if (isCopied) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CalmNoteStatusSection(
+    note: NoteUi,
+    stage: ProcessingStage?,
+    inferenceMode: InferenceMode,
+    hasLocalModelSelected: Boolean,
+    onRetry: () -> Unit,
+    onRetryLocally: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val spacing = MaterialTheme.spacing
+
+    if (note.status == NoteStatus.PROCESSING) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = cs.surfaceContainer,
+            contentColor = cs.onSurface,
+            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(spacing.large),
+                verticalArrangement = Arrangement.spacedBy(spacing.medium)
+            ) {
+                Text(
+                    text = processingStageLabel(stage),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface
+                )
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = cs.primary,
+                    trackColor = cs.surfaceContainerHighest
+                )
+            }
+        }
+        return
+    }
+
+    val detail = note.processingErrorDetail.trim()
+    val detailLower = detail.lowercase()
+    val isDraft = note.status == NoteStatus.DRAFT
+    val isCloudQuotaError = note.status == NoteStatus.FAILED && (
+        detailLower.contains("quota") || detailLower.contains("квот")
+        )
+    val isCloudSubscriptionError = note.status == NoteStatus.FAILED && (
+        detailLower.contains("subscription") ||
+            detailLower.contains("подписк") ||
+            detailLower.contains("not connected") ||
+            detailLower.contains("session expired")
+        )
+    val isCloudAudioTooLongError = note.status == NoteStatus.FAILED && (
+        detailLower.contains("too long") ||
+            detailLower.contains("too large") ||
+            detailLower.contains("exceeds") ||
+            detailLower.contains("слишком длин")
+        )
+    val isCloudProcessingRefunded = note.status == NoteStatus.FAILED && (
+        detailLower.contains("refunded") || detailLower.contains("возвращ")
+        )
+    val isCloudAnyError = isCloudQuotaError ||
+        isCloudSubscriptionError ||
+        isCloudAudioTooLongError ||
+        isCloudProcessingRefunded ||
+        (note.status == NoteStatus.FAILED && detailLower.contains("cloud ai"))
+
+    val isLocalModelSetupError = note.status == NoteStatus.FAILED && !isCloudAnyError && (
+        (inferenceMode == InferenceMode.LOCAL && !hasLocalModelSelected) ||
+            detailLower.contains("local model") ||
+            detailLower.contains("offline model") ||
+            detailLower.contains("not installed") ||
+            detailLower.contains("before using offline mode") ||
+            detailLower.contains("офлайн-модел")
+        )
+
+    val showLocalFallback = isCloudAnyError || (isDraft && inferenceMode == InferenceMode.CLOUD)
+    val accentColor = if (isDraft) cs.tertiary else cs.error
+    val headingText = stringResource(
+        if (isDraft) R.string.note_details_draft_heading else R.string.note_details_error_heading
+    )
+    val bodyText = when {
+        isDraft -> stringResource(R.string.note_details_draft_body)
+        isCloudQuotaError -> stringResource(R.string.note_details_error_body_cloud_quota)
+        isCloudSubscriptionError -> stringResource(R.string.note_details_error_body_cloud_subscription)
+        isCloudAudioTooLongError -> stringResource(R.string.note_details_error_body_cloud_too_long)
+        isCloudProcessingRefunded -> stringResource(R.string.note_details_error_body_cloud_refunded)
+        isLocalModelSetupError -> stringResource(R.string.note_details_error_body_local_setup)
+        detail.isNotBlank() -> stringResource(R.string.note_details_error_body_generic_with_detail, detail)
+        else -> stringResource(R.string.note_details_error_body_generic)
+    }
+    val openSettingsAsPrimary = isLocalModelSetupError || isCloudSubscriptionError
+    val primaryActionLabel = if (openSettingsAsPrimary) {
+        stringResource(R.string.note_details_action_open_settings)
+    } else {
+        stringResource(R.string.note_details_action_retry_processing)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(spacing.small)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = cs.surfaceContainer,
+            contentColor = cs.onSurface,
+            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(spacing.large),
+                verticalArrangement = Arrangement.spacedBy(spacing.medium)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.small)
+                ) {
+                    Icon(
+                        imageVector = if (isDraft) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = headingText,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accentColor
+                    )
+                }
+                Text(
+                    text = bodyText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant
+                )
+                Button(
+                    onClick = if (openSettingsAsPrimary) onOpenSettings else onRetry,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = AIVoiceNotesPillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer
+                    )
+                ) {
+                    Text(
+                        text = primaryActionLabel,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                if (showLocalFallback) {
+                    OutlinedButton(
+                        onClick = if (hasLocalModelSelected) onRetryLocally else onOpenSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = AIVoiceNotesPillShape,
+                        border = BorderStroke(1.dp, cs.outlineVariant)
+                    ) {
+                        Icon(Icons.Outlined.Smartphone, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                        Text(
+                            text = stringResource(R.string.note_details_action_process_locally_free),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+
+        TextButton(onClick = onOpenSettings) {
+            Text(
+                text = stringResource(R.string.note_details_change_processing_model),
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioPlayerCard(
+    audioPlayer: AudioPlayer,
+    waveform: List<Float>,
+    onPlayFromStart: () -> Unit
+) {
+    val state by audioPlayer.playerState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val seekDesc = stringResource(R.string.cd_note_seek_bar)
+    val bars = remember(waveform) {
+        if (waveform.isNotEmpty()) waveform else AudioWaveformExtractor.fallbackWaveform().toList()
+    }
+
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val playbackFraction = if (state.duration > 0) {
+        (state.currentPosition.toFloat() / state.duration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val activeFraction = dragFraction ?: playbackFraction
+    val displayedPositionMs = if (dragFraction != null && state.duration > 0) {
+        (dragFraction!! * state.duration).toInt()
+    } else {
+        state.currentPosition
+    }
+
+    val playedColor = cs.primary
+    val unplayedColor = cs.onSurfaceVariant.copy(alpha = 0.30f)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = container,
-        contentColor = onContainer
+        color = cs.surfaceContainer,
+        contentColor = cs.onSurface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(spacing.medium),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.small)
-            ) {
-                if (status == NoteStatus.PROCESSING) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = onContainer,
-                        trackColor = onContainer.copy(alpha = 0.2f)
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (status == NoteStatus.DRAFT) {
-                            Icons.Default.CloudOff
-                        } else {
-                            Icons.Default.ErrorOutline
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = stringResource(labelRes),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (!detail.isNullOrBlank() && status != NoteStatus.PROCESSING) {
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = onContainer.copy(alpha = 0.85f)
-                )
-            }
-
-            if (showRetry) {
-                FilledTonalButton(
-                    onClick = onRetry,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics {
-                            contentDescription = context.getString(R.string.cd_retry_processing)
-                        },
-                    shape = AIVoiceNotesPillShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = onContainer
-                    ),
-                    contentPadding = PaddingValues(
-                        horizontal = spacing.large,
-                        vertical = spacing.medium
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
-                    )
-                    Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(
-                        text = stringResource(R.string.note_action_retry),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AudioPlayerCard(
-    playerState: AudioPlayerState,
-    onPlayPause: () -> Unit,
-    onSeek: (Float) -> Unit
-) {
-    val context = LocalContext.current
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                IconButton(
-                    onClick = onPlayPause,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    colors = IconButtonDefaults.iconButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                FilledTonalIconButton(
+                    onClick = {
+                        when {
+                            state.isPlaying -> audioPlayer.pause()
+                            state.currentPosition in 1 until state.duration -> audioPlayer.resume()
+                            else -> onPlayFromStart()
+                        }
+                    },
+                    modifier = Modifier.size(52.dp),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer
                     )
                 ) {
                     Icon(
-                        imageVector = if (playerState.isPlaying) {
-                            Icons.Default.Pause
-                        } else {
-                            Icons.Default.PlayArrow
-                        },
-                        contentDescription = stringResource(
-                            if (playerState.isPlaying) R.string.cd_note_pause else R.string.cd_note_play
-                        )
+                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = stringResource(if (state.isPlaying) R.string.cd_note_pause else R.string.cd_note_play),
+                        modifier = Modifier.size(28.dp)
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Slider(
-                        value = playerState.currentPosition.toFloat(),
-                        onValueChange = onSeek,
-                        valueRange = 0f..(playerState.duration.toFloat().coerceAtLeast(1f)),
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics {
-                                contentDescription = context.getString(R.string.cd_note_seek_bar)
+                            .height(44.dp)
+                            .semantics { contentDescription = seekDesc }
+                            .pointerInput(state.duration) {
+                                detectTapGestures { offset ->
+                                    if (size.width > 0 && state.duration > 0) {
+                                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        audioPlayer.seekTo((frac * state.duration).toInt())
+                                    }
+                                }
                             }
-                    )
+                            .pointerInput(state.duration) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        if (size.width > 0 && state.duration > 0) {
+                                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            dragFraction = frac
+                                            audioPlayer.seekTo((frac * state.duration).toInt())
+                                        }
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        if (size.width > 0 && state.duration > 0) {
+                                            val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                            dragFraction = frac
+                                            audioPlayer.seekTo((frac * state.duration).toInt())
+                                        }
+                                    },
+                                    onDragEnd = { dragFraction = null },
+                                    onDragCancel = { dragFraction = null }
+                                )
+                            }
+                    ) {
+                        val count = bars.size
+                        if (count <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+                        val slotWidth = size.width / count
+                        val barWidth = (slotWidth * 0.56f).coerceIn(2.5.dp.toPx(), 4.dp.toPx())
+                        val radius = barWidth * 0.5f
+                        val cornerRadius = CornerRadius(radius, radius)
+                        val centerY = size.height * 0.5f
+                        val minBarHeight = (barWidth * 1.1f).coerceAtMost(size.height)
+                        val maxExtraHeight = (size.height - minBarHeight).coerceAtLeast(0f)
+
+                        for (i in 0 until count) {
+                            val amplitude = bars[i].coerceIn(0f, 1f)
+                            val barHeight = minBarHeight + maxExtraHeight * amplitude
+                            val left = i * slotWidth + (slotWidth - barWidth) * 0.5f
+                            val top = centerY - barHeight * 0.5f
+                            val barCenterFraction = (i + 0.5f) / count
+                            val color = if (activeFraction > 0f && barCenterFraction <= activeFraction) {
+                                playedColor
+                            } else {
+                                unplayedColor
+                            }
+                            drawRoundRect(
+                                color = color,
+                                topLeft = Offset(left, top),
+                                size = Size(barWidth, barHeight),
+                                cornerRadius = cornerRadius
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = formatTime(playerState.currentPosition),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = formatMillis(displayedPositionMs),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = cs.onSurfaceVariant
                         )
+                        val totalDurationLabel = when {
+                            AudioDurationCache.isUnderShortDurationThreshold(state.duration.toLong()) ->
+                                stringResource(R.string.note_duration_under_second)
+                            state.duration > 0 ->
+                                formatMillis((((state.duration + 500) / 1_000).coerceAtLeast(1)) * 1_000)
+                            else -> formatMillis(0)
+                        }
                         Text(
-                            text = formatTime(playerState.duration),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = totalDurationLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = cs.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            playerState.error?.let {
-                Spacer(modifier = Modifier.height(8.dp))
+            state.error?.let {
                 Text(
-                    text = "Error: $it",
+                    text = ErrorHandler.getLocalizedMessage(context, it),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = cs.error
                 )
             }
         }
     }
-}
-
-private fun formatTime(millis: Int): String {
-    val seconds = (millis / 1000) % 60
-    val minutes = (millis / (1000 * 60)) % 60
-    return String.format("%02d:%02d", minutes, seconds)
 }
