@@ -122,7 +122,7 @@
     <string name="settings_theme_black">Black</string>
     <string name="settings_mode_local_subtitle">Offline · Free</string>
     <string name="settings_mode_cloud_title">Cloud</string>
-    <string name="settings_mode_cloud_subtitle">Coming soon</string>
+    <string name="settings_mode_cloud_subtitle">More accurate, with a subscription</string>
     <string name="settings_cloud_tier_lite">Lite</string>
     <string name="settings_cloud_tier_standard">Standard</string>
     <string name="settings_cloud_tier_pro">Pro+</string>
@@ -199,10 +199,7 @@
     <string name="setup_cloud_benefit_accuracy">Highest accuracy and smart summaries</string>
     <string name="setup_cloud_benefit_speed">Fast cloud processing</string>
     <string name="setup_cloud_benefit_storage">Uses no device storage</string>
-    <string name="setup_premium_dialog_title">Cloud AI is part of Premium</string>
-    <string name="setup_premium_dialog_body">Enhanced cloud transcription and smart summaries will be available with a Premium subscription soon. Right now, you can use on-device processing for free.</string>
     <string name="setup_continue_on_device">Continue on device</string>
-    <string name="setup_premium_dialog_later">Close</string>
     <string name="setup_set_up_later">Set up later</string>
     <string name="setup_step2_title">Choose an offline model</string>
     <string name="setup_step2_subtitle">Downloads once and runs completely without internet</string>
@@ -295,4 +292,35 @@
     <string name="licenses_models_heading">On-device models</string>
     <string name="licenses_libraries_heading">Libraries</string>
     <string name="common_close">Close</string>
+
+    <!-- Cloud Premium paywall -->
+    <string name="paywall_title">Cloud AI Premium</string>
+    <string name="paywall_subtitle">Recordings are processed by top cloud AI models. On-device processing stays free.</string>
+    <string name="paywall_benefit_accuracy">More accurate transcription in Russian and English</string>
+    <string name="paywall_benefit_summaries">Smarter titles and summaries</string>
+    <string name="paywall_benefit_minutes">400 minutes a month, notes up to 30 minutes</string>
+    <string name="paywall_plan_yearly">Yearly</string>
+    <string name="paywall_plan_monthly">Monthly</string>
+    <string name="paywall_price_per_year">%1$s / year</string>
+    <string name="paywall_price_per_month">%1$s / month</string>
+    <string name="paywall_price_equivalent">≈ %1$s / month</string>
+    <string name="paywall_badge_savings">Save %1$d%%</string>
+    <string name="paywall_trial_included">%1$d days free</string>
+    <string name="paywall_cta_trial">Start %1$d-day free trial</string>
+    <string name="paywall_cta_subscribe">Subscribe</string>
+    <string name="paywall_terms_trial">Free for %1$d days, then %2$s. Renews automatically. Cancel anytime in Google Play.</string>
+    <string name="paywall_terms">%1$s. Renews automatically. Cancel anytime in Google Play.</string>
+    <string name="paywall_restore">Restore purchase</string>
+    <string name="paywall_not_now">Not now</string>
+    <string name="paywall_retry">Try again</string>
+    <string name="paywall_unavailable_cloud">Cloud AI is not available in this version yet. On-device processing is free.</string>
+    <string name="paywall_unavailable_billing">Google Play purchases are not available on this device. Check that you are signed in to Google Play.</string>
+    <string name="paywall_unavailable_plans">Subscription plans are not available in your country yet.</string>
+    <string name="paywall_unavailable_error">Could not load subscription plans.</string>
+    <string name="paywall_status_pending">Payment is pending. Cloud AI turns on as soon as Google Play confirms it.</string>
+    <string name="paywall_status_activating">Activating Cloud AI…</string>
+    <string name="paywall_status_nothing_to_restore">No active subscription on this Google account.</string>
+    <string name="paywall_status_billing_failed">Google Play could not complete the purchase. Try again.</string>
+    <string name="paywall_status_activation_failed">Payment received, but Cloud AI could not be activated yet: %1$s It will retry automatically on next launch, or tap Restore purchase.</string>
+    <string name="settings_cloud_manage_subscription">Manage subscription</string>
 </resources>

@@ -76,6 +76,7 @@ fun SetupScreen(
     onLocalModelCancel: (String) -> Unit,
     onLocalModelDelete: (String) -> Unit,
     onCompleteLocalSetup: (String) -> Unit,
+    onCompleteCloudSetup: () -> Unit,
     onSkipClick: () -> Unit
 ) {
     ReportLaunchContentReady(true)
@@ -116,9 +117,14 @@ fun SetupScreen(
     }
 
     if (showPremiumSheet) {
-        PremiumCloudSheet(
+        CloudPaywallSheet(
             onDismiss = { showPremiumSheet = false },
-            onContinueOnDevice = {
+            onActivated = {
+                showPremiumSheet = false
+                onCompleteCloudSetup()
+            },
+            secondaryActionLabel = stringResource(R.string.setup_continue_on_device),
+            onSecondaryAction = {
                 showPremiumSheet = false
                 step = OnboardingStep.LOCAL_MODEL
             }
@@ -457,81 +463,6 @@ private fun ModeChoiceCard(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PremiumCloudSheet(
-    onDismiss: () -> Unit,
-    onContinueOnDevice: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val spacing = MaterialTheme.spacing
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(spacing.medium)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = cs.tertiaryContainer,
-                contentColor = cs.onTertiaryContainer
-            ) {
-                Box(Modifier.size(64.dp), Alignment.Center) {
-                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(30.dp))
-                }
-            }
-
-            Text(
-                text = stringResource(R.string.setup_premium_dialog_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = cs.onSurface,
-                textAlign = TextAlign.Center
-            )
-
-            Text(
-                text = stringResource(R.string.setup_premium_dialog_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Button(
-                onClick = onContinueOnDevice,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = AIVoiceNotesPillShape
-            ) {
-                Text(
-                    text = stringResource(R.string.setup_continue_on_device),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = AIVoiceNotesPillShape
-            ) {
-                Text(
-                    text = stringResource(R.string.setup_premium_dialog_later),
-                    style = MaterialTheme.typography.labelLarge
-                )
             }
         }
     }

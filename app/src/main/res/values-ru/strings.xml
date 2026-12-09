@@ -126,7 +126,7 @@
     <string name="settings_theme_black">Чёрная</string>
     <string name="settings_mode_local_subtitle">Офлайн · Бесплатно</string>
     <string name="settings_mode_cloud_title">В облаке</string>
-    <string name="settings_mode_cloud_subtitle">Скоро</string>
+    <string name="settings_mode_cloud_subtitle">Точнее, по подписке</string>
     <string name="settings_cloud_tier_lite">Lite</string>
     <string name="settings_cloud_tier_standard">Standard</string>
     <string name="settings_cloud_tier_pro">Pro+</string>
@@ -203,10 +203,7 @@
     <string name="setup_cloud_benefit_accuracy">Максимальная точность и умные краткие содержания</string>
     <string name="setup_cloud_benefit_speed">Быстрая облачная обработка</string>
     <string name="setup_cloud_benefit_storage">Не занимает память телефона</string>
-    <string name="setup_premium_dialog_title">Облачная обработка — в Premium</string>
-    <string name="setup_premium_dialog_body">Улучшенная облачная расшифровка и умные краткие содержания будут доступны по подписке Premium — она появится позже. Сейчас можно бесплатно пользоваться обработкой на телефоне.</string>
     <string name="setup_continue_on_device">Продолжить на телефоне</string>
-    <string name="setup_premium_dialog_later">Позже</string>
     <string name="setup_set_up_later">Настроить позже</string>
     <string name="setup_step2_title">Выберите офлайн-модель</string>
     <string name="setup_step2_subtitle">Модель скачается один раз и будет работать без интернета</string>
@@ -301,4 +298,35 @@
     <string name="licenses_models_heading">Модели на устройстве</string>
     <string name="licenses_libraries_heading">Библиотеки</string>
     <string name="common_close">Закрыть</string>
+
+    <!-- Cloud Premium paywall -->
+    <string name="paywall_title">Cloud AI Premium</string>
+    <string name="paywall_subtitle">Записи обрабатывают лучшие облачные AI-модели. Обработка на телефоне остаётся бесплатной.</string>
+    <string name="paywall_benefit_accuracy">Более точная расшифровка на русском и английском</string>
+    <string name="paywall_benefit_summaries">Более умные заголовки и краткие содержания</string>
+    <string name="paywall_benefit_minutes">400 минут в месяц, заметки до 30 минут</string>
+    <string name="paywall_plan_yearly">На год</string>
+    <string name="paywall_plan_monthly">На месяц</string>
+    <string name="paywall_price_per_year">%1$s в год</string>
+    <string name="paywall_price_per_month">%1$s в месяц</string>
+    <string name="paywall_price_equivalent">≈ %1$s в месяц</string>
+    <string name="paywall_badge_savings">Выгода %1$d%%</string>
+    <string name="paywall_trial_included">%1$d дней бесплатно</string>
+    <string name="paywall_cta_trial">Попробовать %1$d дней бесплатно</string>
+    <string name="paywall_cta_subscribe">Оформить подписку</string>
+    <string name="paywall_terms_trial">Бесплатно %1$d дней, затем %2$s. Продлевается автоматически. Отменить можно в любой момент в Google Play.</string>
+    <string name="paywall_terms">%1$s. Продлевается автоматически. Отменить можно в любой момент в Google Play.</string>
+    <string name="paywall_restore">Восстановить покупку</string>
+    <string name="paywall_not_now">Не сейчас</string>
+    <string name="paywall_retry">Повторить</string>
+    <string name="paywall_unavailable_cloud">Облачная обработка пока недоступна в этой версии. Обработка на телефоне бесплатна.</string>
+    <string name="paywall_unavailable_billing">Покупки в Google Play недоступны на этом устройстве. Проверьте, что вы вошли в Google Play.</string>
+    <string name="paywall_unavailable_plans">Подписка пока недоступна в вашей стране.</string>
+    <string name="paywall_unavailable_error">Не удалось загрузить тарифы.</string>
+    <string name="paywall_status_pending">Оплата в обработке. Облачная обработка включится, как только Google Play её подтвердит.</string>
+    <string name="paywall_status_activating">Подключаем облачную обработку…</string>
+    <string name="paywall_status_nothing_to_restore">На этом аккаунте Google нет активной подписки.</string>
+    <string name="paywall_status_billing_failed">Google Play не смог завершить покупку. Попробуйте ещё раз.</string>
+    <string name="paywall_status_activation_failed">Оплата прошла, но подключить облако пока не удалось: %1$s Приложение повторит попытку при следующем запуске, или нажмите «Восстановить покупку».</string>
+    <string name="settings_cloud_manage_subscription">Управление подпиской</string>
 </resources>

@@ -156,6 +156,9 @@ dependencies {
     implementation(libs.sherpa.onnx)
     implementation(libs.llama.android)
     implementation(libs.commons.compress)
+
+    // Google Play Billing for the Cloud Premium subscription
+    implementation(libs.play.billing)
     
     // Testing
     testImplementation(libs.junit)

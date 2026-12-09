@@ -125,6 +125,7 @@ private fun OnboardingRoute(prefs: UserPreferences, vm: SettingsViewModel) {
             vm.deleteLocalModel(id)
         },
         onCompleteLocalSetup = { id -> vm.completeLocalSetup(id) },
+        onCompleteCloudSetup = vm::completeCloudSetup,
         onSkipClick = { vm.completeOnboardingAsLocal() }
     )
 }

@@ -1,5 +1,9 @@
 package com.example.voicenotes.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
@@ -21,8 +25,8 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
@@ -31,11 +35,9 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,10 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.R
 import com.example.voicenotes.SettingsViewModel
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.billing.SubscriptionCatalog
 import com.example.voicenotes.data.AppColor
 import com.example.voicenotes.data.NoteCardDensity
 import com.example.voicenotes.data.ThemeMode
@@ -106,6 +110,7 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
     var densityMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var colorSheetOpen by rememberSaveable { mutableStateOf(false) }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
+    var showPaywall by rememberSaveable { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val compactHeight = isCompactTopBarHeight()
@@ -118,6 +123,13 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
             else -> appColor.manual.labelRes
         }
     )
+
+    if (showPaywall) {
+        CloudPaywallSheet(
+            onDismiss = { showPaywall = false },
+            onActivated = { showPaywall = false }
+        )
+    }
 
     LaunchedEffect(cloudError) {
         cloudError?.let { err ->
@@ -173,7 +185,9 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                     cloudQuota = cloudQuota ?: prefs.cloudQuota,
                     isRefreshingQuota = isRefreshingQuota,
                     onSelectMode = viewModel::setInferenceMode,
-                    onRefreshQuota = viewModel::refreshCloudQuota
+                    onRefreshQuota = viewModel::refreshCloudQuota,
+                    onOpenPaywall = { showPaywall = true },
+                    onManageSubscription = { openPlaySubscriptions(context) }
                 )
             }
 
@@ -393,7 +407,9 @@ private fun ProcessingModeSelector(
     cloudQuota: CloudQuotaSnapshot?,
     isRefreshingQuota: Boolean,
     onSelectMode: (InferenceMode) -> Unit,
-    onRefreshQuota: () -> Unit
+    onRefreshQuota: () -> Unit,
+    onOpenPaywall: () -> Unit,
+    onManageSubscription: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val spacing = MaterialTheme.spacing
@@ -483,11 +499,15 @@ private fun ProcessingModeSelector(
                 selected = cloudSelected,
                 isRefreshing = isRefreshingQuota,
                 onSelect = { onSelectMode(InferenceMode.CLOUD) },
-                onRefresh = onRefreshQuota
+                onRefresh = onRefreshQuota,
+                onManageSubscription = onManageSubscription
             )
         } else {
             Surface(
-                modifier = Modifier.fillMaxWidth().alpha(0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .clickable(role = Role.Button, onClick = onOpenPaywall),
                 shape = shape,
                 color = cs.surfaceContainerLow,
                 contentColor = cs.onSurface,
@@ -559,7 +579,8 @@ private fun ActiveCloudModeCard(
     selected: Boolean,
     isRefreshing: Boolean,
     onSelect: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onManageSubscription: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
@@ -738,7 +759,31 @@ private fun ActiveCloudModeCard(
                     }
                 }
             }
+
+            TextButton(
+                onClick = onManageSubscription,
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 36.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_cloud_manage_subscription),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
+    }
+}
+
+/** Opens this app's subscription in Google Play, where the user can cancel or change it. */
+private fun openPlaySubscriptions(context: Context) {
+    val uri = Uri.parse(
+        "https://play.google.com/store/account/subscriptions" +
+            "?sku=${SubscriptionCatalog.PRODUCT_ID}&package=${context.packageName}"
+    )
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+    } catch (_: ActivityNotFoundException) {
+        // No browser or Play Store installed: nothing sensible to open.
     }
 }
 

@@ -145,6 +145,12 @@ class SettingsViewModel : ViewModel {
         userPreferencesRepository.setOnboardingCompleted(true)
     }
 
+    /** Onboarding finished by buying Cloud Premium; the purchase already switched to CLOUD. */
+    fun completeCloudSetup() = runSaving {
+        userPreferencesRepository.setInferenceMode(InferenceMode.CLOUD)
+        userPreferencesRepository.setOnboardingCompleted(true)
+    }
+
     fun markLaunchWelcomeSeen() { viewModelScope.launch { runCatching { userPreferencesRepository.setLaunchWelcomeSeen(true) } } }
     // download/pause/cancel touch the disk and block on WorkManager; run them off the main
     // thread, one at a time, so rapid taps are applied in the order they were made.
