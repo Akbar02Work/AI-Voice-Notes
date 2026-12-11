@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.voicenotes.data.NoteStatus
 import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
+import com.example.voicenotes.ui.launch.ReportLaunchContentReady
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
 import com.example.voicenotes.util.ErrorHandler
@@ -546,7 +547,7 @@ private fun RecordFab(
         targetValue = if (isRecording) {
             MaterialTheme.colorScheme.errorContainer
         } else {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.primary
         },
         animationSpec = AIVoiceNotesMotion.fadeTween(),
         label = "fab_bg"
@@ -555,7 +556,7 @@ private fun RecordFab(
         targetValue = if (isRecording) {
             MaterialTheme.colorScheme.onErrorContainer
         } else {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onPrimary
         },
         animationSpec = AIVoiceNotesMotion.fadeTween(),
         label = "fab_fg"
@@ -645,6 +646,8 @@ fun NotesListScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val notes by viewModel.notes.collectAsState()
+    val hasLoadedNotes by viewModel.hasLoadedNotes.collectAsState()
+    ReportLaunchContentReady(hasLoadedNotes)
     val spacing = MaterialTheme.spacing
 
     val snackbarHostState = remember { SnackbarHostState() }

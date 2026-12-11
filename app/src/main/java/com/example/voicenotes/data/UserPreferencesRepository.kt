@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -27,6 +28,8 @@ import javax.inject.Singleton
  */
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "user_preferences")
 
+internal const val DEFAULT_USE_DYNAMIC_COLOR = false
+
 /**
  * Данные пользовательских настроек.
  */
@@ -40,8 +43,9 @@ data class UserPreferences(
     val inferenceMode: InferenceMode = InferenceMode.CLOUD,
     val selectedLocalModelId: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val useDynamicColor: Boolean = true,
-    val isOnboardingCompleted: Boolean = false
+    val useDynamicColor: Boolean = DEFAULT_USE_DYNAMIC_COLOR,
+    val isOnboardingCompleted: Boolean = false,
+    val isLaunchWelcomeSeen: Boolean = false
 )
 
 class SecureStorageUnavailableException(cause: Throwable? = null) : Exception(
@@ -77,6 +81,7 @@ class UserPreferencesRepository @Inject constructor(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_DYNAMIC_COLOR = androidx.datastore.preferences.core.booleanPreferencesKey("use_dynamic_color")
         val IS_ONBOARDING_COMPLETED = androidx.datastore.preferences.core.booleanPreferencesKey("is_onboarding_completed")
+        val IS_LAUNCH_WELCOME_SEEN = booleanPreferencesKey("is_launch_welcome_seen")
         // Миграционные ключи (для переноса старых ключей в зашифрованное хранилище)
         val LEGACY_GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val LEGACY_OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
@@ -134,8 +139,9 @@ class UserPreferencesRepository @Inject constructor(
             } catch (e: Exception) {
                 ThemeMode.SYSTEM
             },
-            useDynamicColor = preferences[PreferencesKeys.USE_DYNAMIC_COLOR] ?: true,
-            isOnboardingCompleted = preferences[PreferencesKeys.IS_ONBOARDING_COMPLETED] ?: false
+            useDynamicColor = preferences[PreferencesKeys.USE_DYNAMIC_COLOR] ?: DEFAULT_USE_DYNAMIC_COLOR,
+            isOnboardingCompleted = preferences[PreferencesKeys.IS_ONBOARDING_COMPLETED] ?: false,
+            isLaunchWelcomeSeen = preferences[PreferencesKeys.IS_LAUNCH_WELCOME_SEEN] ?: false
         )
     }
     
@@ -272,6 +278,12 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setUseDynamicColor(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.USE_DYNAMIC_COLOR] = enabled
+        }
+    }
+
+    suspend fun markLaunchWelcomeSeen() {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.IS_LAUNCH_WELCOME_SEEN] = true
         }
     }
 

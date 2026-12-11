@@ -182,4 +182,9 @@
     <string name="cd_setup_show_key">Показать API ключ</string>
     <string name="cd_setup_hide_key">Скрыть API ключ</string>
     <string name="cd_setup_arrow_icon">Продолжить</string>
+
+    <string name="launch_welcome_title">AI Voice Notes</string>
+    <string name="launch_welcome_subtitle">Превращайте голосовые записи в текст и короткие резюме.</string>
+    <string name="launch_welcome_continue">Продолжить</string>
+    <string name="launch_loading_status">Подготавливаем заметки…</string>
 </resources>

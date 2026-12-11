@@ -182,4 +182,9 @@
     <string name="cd_setup_show_key">Show API key</string>
     <string name="cd_setup_hide_key">Hide API key</string>
     <string name="cd_setup_arrow_icon">Proceed</string>
+
+    <string name="launch_welcome_title">AI Voice Notes</string>
+    <string name="launch_welcome_subtitle">Turn a voice recording into a transcript and a short summary.</string>
+    <string name="launch_welcome_continue">Continue</string>
+    <string name="launch_loading_status">Getting your notes ready…</string>
 </resources>

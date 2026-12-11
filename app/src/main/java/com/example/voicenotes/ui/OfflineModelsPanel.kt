@@ -17,15 +17,18 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -112,14 +115,15 @@ private fun OfflineModelCard(
 ) {
     val spacing = MaterialTheme.spacing
     val model = state.model
+    val colors = MaterialTheme.colorScheme
+    val supportingColor = if (isActive) colors.onSecondaryContainer else colors.onSurfaceVariant
+    val actionColor = if (isActive) colors.onSecondaryContainer else colors.primary
+    val textButtonColors = ButtonDefaults.textButtonColors(contentColor = actionColor)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = if (isActive) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+        color = if (isActive) colors.secondaryContainer else colors.surfaceContainerLow,
+        contentColor = if (isActive) colors.onSecondaryContainer else colors.onSurface,
         border = BorderStroke(
             width = if (isActive) 2.dp else 1.dp,
             color = if (isActive) {
@@ -150,14 +154,14 @@ private fun OfflineModelCard(
                             model.installedSizeLabel
                         ) + " · ONNX · RU",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = supportingColor
                     )
                 }
                 if (isActive) {
                     Text(
                         text = stringResource(R.string.local_model_active),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = colors.onSecondaryContainer
                     )
                 }
             }
@@ -169,12 +173,12 @@ private fun OfflineModelCard(
             Text(
                 text = "${stringResource(model.speedRes)} · ${stringResource(model.qualityRes)}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = supportingColor
             )
             Text(
                 text = stringResource(R.string.local_model_ram, model.minRamMb / 1024),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = supportingColor
             )
             if (!state.isCompatible) {
                 Text(
@@ -187,7 +191,7 @@ private fun OfflineModelCard(
                 )
             }
 
-            ModelStatus(state)
+            ModelStatus(state, isActive, actionColor)
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(spacing.small),
@@ -206,14 +210,17 @@ private fun OfflineModelCard(
                     }
                     LocalModelInstallStatus.QUEUED,
                     LocalModelInstallStatus.DOWNLOADING -> {
-                        OutlinedButton(onClick = onPause) {
+                        OutlinedButton(
+                            onClick = onPause,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = actionColor)
+                        ) {
                             Icon(Icons.Default.Pause, contentDescription = null)
                             Text(
                                 stringResource(R.string.local_model_pause),
                                 modifier = Modifier.padding(start = spacing.extraSmall)
                             )
                         }
-                        TextButton(onClick = onCancel) {
+                        TextButton(onClick = onCancel, colors = textButtonColors) {
                             Icon(Icons.Default.Stop, contentDescription = null)
                             Text(
                                 stringResource(R.string.local_model_cancel),
@@ -222,7 +229,7 @@ private fun OfflineModelCard(
                         }
                     }
                     LocalModelInstallStatus.VERIFYING -> {
-                        TextButton(onClick = onCancel) {
+                        TextButton(onClick = onCancel, colors = textButtonColors) {
                             Icon(Icons.Default.Stop, contentDescription = null)
                             Text(
                                 stringResource(R.string.local_model_cancel),
@@ -238,7 +245,7 @@ private fun OfflineModelCard(
                                 modifier = Modifier.padding(start = spacing.extraSmall)
                             )
                         }
-                        TextButton(onClick = onCancel) {
+                        TextButton(onClick = onCancel, colors = textButtonColors) {
                             Icon(Icons.Default.Stop, contentDescription = null)
                             Text(
                                 stringResource(R.string.local_model_cancel),
@@ -256,7 +263,10 @@ private fun OfflineModelCard(
                                 )
                             }
                         }
-                        OutlinedButton(onClick = onDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error)
+                        ) {
                             Icon(Icons.Default.Delete, contentDescription = null)
                             Text(
                                 stringResource(R.string.local_model_delete),
@@ -266,7 +276,7 @@ private fun OfflineModelCard(
                     }
                 }
 
-                TextButton(onClick = onOpenModelPage) {
+                TextButton(onClick = onOpenModelPage, colors = textButtonColors) {
                     Icon(
                         Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null
@@ -282,7 +292,7 @@ private fun OfflineModelCard(
 }
 
 @Composable
-private fun ModelStatus(state: LocalModelState) {
+private fun ModelStatus(state: LocalModelState, isActive: Boolean, actionColor: Color) {
     val spacing = MaterialTheme.spacing
     val statusText = when (state.status) {
         LocalModelInstallStatus.NOT_INSTALLED -> null
@@ -305,7 +315,7 @@ private fun ModelStatus(state: LocalModelState) {
                 color = if (state.status == LocalModelInstallStatus.FAILED) {
                     MaterialTheme.colorScheme.error
                 } else {
-                    MaterialTheme.colorScheme.primary
+                    actionColor
                 }
             )
             if (
@@ -315,7 +325,10 @@ private fun ModelStatus(state: LocalModelState) {
             ) {
                 LinearProgressIndicator(
                     progress = { state.progressPercent / 100f },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (isActive) actionColor else ProgressIndicatorDefaults.linearColor,
+                    trackColor = if (isActive) actionColor.copy(alpha = 0.18f)
+                        else ProgressIndicatorDefaults.linearTrackColor
                 )
             }
         }

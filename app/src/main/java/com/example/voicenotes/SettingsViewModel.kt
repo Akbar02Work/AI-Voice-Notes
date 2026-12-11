@@ -1,5 +1,6 @@
 package com.example.voicenotes
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.voicenotes.ai.AiProvider
@@ -12,7 +13,9 @@ import com.example.voicenotes.data.ThemeMode
 import com.example.voicenotes.data.SecureStorageUnavailableException
 import com.example.voicenotes.data.UserPreferences
 import com.example.voicenotes.data.UserPreferencesRepository
+import com.example.voicenotes.ui.launch.LaunchSession
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +43,8 @@ class SettingsViewModel @Inject constructor(
     private val aiServices: AiServiceRegistry,
     private val localModelManager: LocalModelManager
 ) : ViewModel() {
+
+    internal val launchSession = LaunchSession()
 
     val userPreferences: StateFlow<UserPreferences?> = userPreferencesRepository.userPreferences
         .stateIn(
@@ -119,6 +124,16 @@ class SettingsViewModel @Inject constructor(
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             userPreferencesRepository.setThemeMode(mode)
+        }
+    }
+
+    fun markLaunchWelcomeSeen() {
+        viewModelScope.launch {
+            try {
+                userPreferencesRepository.markLaunchWelcomeSeen()
+            } catch (error: IOException) {
+                Log.w("VoiceNotesLaunch", "Could not save welcome state", error)
+            }
         }
     }
 

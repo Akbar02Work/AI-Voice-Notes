@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -71,12 +72,16 @@ class NotesViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
 
+    private val _hasLoadedNotes = MutableStateFlow(false)
+    val hasLoadedNotes = _hasLoadedNotes.asStateFlow()
+
     /**
      * Список заметок из базы данных, преобразованный в UI модель.
      * Подписка на Flow — UI обновляется автоматически при изменениях в БД.
      */
     val notes: StateFlow<List<NoteUi>> = repository.getAllNotes()
         .map { entities -> entities.map { it.toUi() } }
+        .onEach { _hasLoadedNotes.value = true }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
