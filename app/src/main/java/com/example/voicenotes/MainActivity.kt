@@ -1,25 +1,35 @@
 package com.example.voicenotes
 
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -33,39 +43,52 @@ import com.example.voicenotes.ui.SettingsScreen
 import com.example.voicenotes.ai.AiProvider
 import com.example.voicenotes.ai.CloudProviderCatalog
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.data.DEFAULT_USE_DYNAMIC_COLOR
 import com.example.voicenotes.data.ThemeMode
+import com.example.voicenotes.data.UserPreferences
+import com.example.voicenotes.ui.launch.AnimatedLaunchScreen
+import com.example.voicenotes.ui.launch.PlatformSplashState
+import com.example.voicenotes.ui.launch.bindAnimatedSplash
 import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
 import com.example.voicenotes.ui.theme.AIVoiceNotesTheme
 import com.example.voicenotes.util.RecordingStorage
 import dagger.hilt.android.AndroidEntryPoint
 
+private const val LEGACY_DARK_SYSTEM_BAR_SCRIM = -2145707237 // 0x801B1B1B
+
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        
-        val recordingsDir = RecordingStorage.directory(this)
+    private val settingsViewModel: SettingsViewModel by viewModels()
+    private var barsDark: Boolean? = null
 
-        enableEdgeToEdge()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        super.onCreate(savedInstanceState)
+
+        val recordingsDir = RecordingStorage.directory(this)
+        val platformBackground = ComposeColor(getColor(R.color.splash_background))
+        val splash = bindAnimatedSplash(splashScreen, settingsViewModel.launchSession) {
+            barsDark?.let(::applySystemBars)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, LEGACY_DARK_SYSTEM_BAR_SCRIM),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, LEGACY_DARK_SYSTEM_BAR_SCRIM)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
         setContent {
-            val settingsViewModel: SettingsViewModel = hiltViewModel()
             val userPrefsState by settingsViewModel.userPreferences.collectAsState()
 
-            AIVoiceNotesTheme(
-                themeMode = userPrefsState?.themeMode ?: ThemeMode.SYSTEM,
-                dynamicColor = userPrefsState?.useDynamicColor ?: true
-            ) {
+            LaunchSurface(splash, platformBackground, userPrefsState) {
                 val navController = rememberNavController()
                 val notesViewModel: NotesViewModel = hiltViewModel()
                 val modelDiscovery by settingsViewModel.modelDiscovery.collectAsState()
                 val localModels by settingsViewModel.localModels.collectAsState()
                 val secureStorageError by settingsViewModel.secureStorageError.collectAsState()
 
-                // Фон чтобы не было белой вспышки при переходах
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+                Box(Modifier.fillMaxSize()) {
                     if (userPrefsState == null) {
                         // Loading state (можно пустой экран или сплэш)
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
@@ -303,9 +326,64 @@ class MainActivity : AppCompatActivity() {
                         }
                         }
                     } // NavHost
-                } // Surface (else)
-            } // Surface (loading/onboarding check)
+                }
+            }
+        }
+    }
 
+    @Composable
+    private fun LaunchSurface(
+        splash: PlatformSplashState,
+        platformBackground: ComposeColor,
+        preferences: UserPreferences?,
+        content: @Composable () -> Unit
+    ) {
+        val systemDark = isSystemInDarkTheme()
+        var entryVisible by remember { mutableStateOf(false) }
+        val themeMode = preferences?.themeMode ?: ThemeMode.SYSTEM
+        val appDark = when (themeMode) {
+            ThemeMode.SYSTEM -> systemDark
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+        }
+        val useDarkBars = if (entryVisible) appDark else systemDark
+        SideEffect { splash.rootContentReady = true }
+        LaunchedEffect(useDarkBars) { applySystemBars(useDarkBars) }
+
+        AIVoiceNotesTheme(
+            themeMode = themeMode,
+            dynamicColor = preferences?.useDynamicColor ?: DEFAULT_USE_DYNAMIC_COLOR,
+            applySystemBars = false
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                AnimatedLaunchScreen(
+                    userPrefs = preferences,
+                    platformSplashFinished = splash.finished,
+                    platformIcon = { splash.icon },
+                    platformBackground = platformBackground,
+                    launchSession = settingsViewModel.launchSession,
+                    launchDarkTheme = systemDark,
+                    animateLaunch = splash.animateLaunch,
+                    onWelcomeSeen = {
+                        if (preferences?.isLaunchWelcomeSeen != true) {
+                            settingsViewModel.markLaunchWelcomeSeen()
+                        }
+                    }
+                ) { destinationVisible ->
+                    SideEffect { entryVisible = destinationVisible }
+                    content()
+                }
+            }
+        }
+    }
+
+    private fun applySystemBars(dark: Boolean) {
+        barsDark = dark
+        val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+        else SystemBarStyle.light(Color.TRANSPARENT, LEGACY_DARK_SYSTEM_BAR_SCRIM)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
         }
     }
 }

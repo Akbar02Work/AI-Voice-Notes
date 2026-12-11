@@ -87,6 +87,7 @@ import com.example.voicenotes.ai.AiModel
 import com.example.voicenotes.ai.InferenceMode
 import com.example.voicenotes.ai.LocalModelState
 import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
+import com.example.voicenotes.ui.launch.ReportLaunchContentReady
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
 
@@ -120,6 +121,7 @@ fun SetupScreen(
     onSkipClick: () -> Unit,
     onFindApiKeyClick: () -> Unit
 ) {
+    ReportLaunchContentReady(true)
     val spacing = MaterialTheme.spacing
     val selectedProvider = CloudProviderCatalog.findById(selectedProviderId)
     val canSubmitCloud = selectedProvider != null &&
@@ -427,7 +429,8 @@ private fun CloudSetupSection(
                     if (isCheckingKey) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Text(stringResource(R.string.setup_check_key))
@@ -718,7 +721,8 @@ private fun SetupBottomBar(
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = if (canSubmit) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Row(

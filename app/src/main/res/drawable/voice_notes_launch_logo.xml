@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Full-bleed launch logo matching the 72 dp visible tile of ic_launcher. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@drawable/ic_launcher_background"
+        android:gravity="fill" />
+    <item android:drawable="@drawable/voice_notes_icon_mark" />
+</layer-list>

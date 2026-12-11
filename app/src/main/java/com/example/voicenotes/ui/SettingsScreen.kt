@@ -541,6 +541,7 @@ private fun SettingsRow(
     onClick: (() -> Unit)? = null
 ) {
     val spacing = MaterialTheme.spacing
+    val controlAlpha = if (enabled) 1f else 0.38f
 
     Row(
         modifier = modifier
@@ -552,13 +553,12 @@ private fun SettingsRow(
                     Modifier
                 }
             )
-            .alpha(if (enabled) 1f else 0.38f)
             .padding(horizontal = spacing.large, vertical = spacing.medium)
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.large)
     ) {
-        RowIcon(icon = icon)
+        Box(Modifier.alpha(controlAlpha)) { RowIcon(icon = icon) }
 
         Column(
             modifier = Modifier.weight(1f),
@@ -567,7 +567,7 @@ private fun SettingsRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = controlAlpha)
             )
             Text(
                 text = subtitle,
@@ -577,12 +577,12 @@ private fun SettingsRow(
         }
 
         if (trailing != null) {
-            trailing()
+            Box(Modifier.alpha(controlAlpha)) { trailing() }
         } else if (onClick != null) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = controlAlpha)
             )
         }
     }
@@ -841,7 +841,7 @@ fun ProviderSelectionDialog(
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
     )
 }
 
@@ -880,7 +880,7 @@ private fun ModelSelectionDialog(
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
     )
 }
 
@@ -941,7 +941,7 @@ fun ApiKeyInputDialog(
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
     )
 }
 
@@ -976,7 +976,7 @@ fun LanguageSelectionDialog(
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
     )
 }
 
