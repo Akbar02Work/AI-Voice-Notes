@@ -11,9 +11,9 @@ The project focuses on a polished recording flow, recoverable failure states, se
 
 ## Product film
 
-Say it messy. AI cleans it up.
+[![AI Voice Notes — watch the 28-second film](screenshots/film.png)](https://www.akbar02work.com/projects/voicenotes/promo-v3-1080p.mp4)
 
-https://github.com/user-attachments/assets/a18a67f3-7fea-4fe2-8bac-fbb46ade8d16
+[Watch the film in 1080p](https://www.akbar02work.com/projects/voicenotes/promo-v3-1080p.mp4) · 28 seconds
 
 ## Download
 

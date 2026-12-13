@@ -1,6 +1,6 @@
 # AI Voice Notes 1.0.1
 
-Captured on a Samsung Galaxy S22 Ultra using the Android app with sample notes and synthetic speech. Recording and processing states were staged for capture. Each image is 1080 × 2220 pixels with the status bar removed.
+Captured on a Samsung Galaxy S22 Ultra using the Android app with sample notes and synthetic speech. Recording and processing states were staged for capture. The 1080 × 2280 screenshots use the default raspberry theme. The film wordmark replaces the system status bar.
 
 | Screen | Light | Dark |
 | --- | --- | --- |
