@@ -22,61 +22,37 @@ includes a debug-signed APK for arm64 Android devices, intended for portfolio ev
 
 ## Screenshots
 
-<table>
-<tr>
-<th>Notes list</th>
-<th>Processing</th>
-<th>Note details and playback</th>
-</tr>
-<tr>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/notes-list-dark.jpg">
-  <img src="screenshots/notes-list-light.jpg" alt="Completed English notes with generated titles and summaries" width="260">
-</picture>
-</td>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/processing-dark.jpg">
-  <img src="screenshots/processing-light.jpg" alt="A new recording being processed alongside saved notes" width="260">
-</picture>
-</td>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/note-details-dark.jpg">
-  <img src="screenshots/note-details-light.jpg" alt="Audio playback, English summary, and full transcription" width="260">
-</picture>
-</td>
-</tr>
-</table>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/notes-list-dark.jpg">
+    <img src="screenshots/notes-list-light.jpg" alt="Notes by date" width="30%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/recording-dark.jpg">
+    <img src="screenshots/recording-light.jpg" alt="Recording a thought" width="30%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/processing-dark.jpg">
+    <img src="screenshots/processing-light.jpg" alt="Transcribing audio" width="30%">
+  </picture>
+</p>
 
-<table>
-<tr>
-<th>Cloud model selection</th>
-<th>Offline models</th>
-<th>Appearance and language</th>
-</tr>
-<tr>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/models-dark.jpg">
-  <img src="screenshots/models-light.jpg" alt="Transcription model selection from the active provider catalog" width="260">
-</picture>
-</td>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/offline-models-dark.jpg">
-  <img src="screenshots/offline-models-light.jpg" alt="Installed and active on-device Russian speech model" width="260">
-</picture>
-</td>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/settings-dark.jpg">
-  <img src="screenshots/settings-light.jpg" alt="Theme, dynamic color, and language settings" width="260">
-</picture>
-</td>
-</tr>
-</table>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/summary-dark.jpg">
+    <img src="screenshots/summary-light.jpg" alt="Writing a summary" width="30%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/note-details-dark.jpg">
+    <img src="screenshots/note-details-light.jpg" alt="Playback and transcript" width="30%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/offline-models-dark.jpg">
+    <img src="screenshots/offline-models-light.jpg" alt="On-device models" width="30%">
+  </picture>
+</p>
+
+[Model selection and appearance settings](screenshots/README.md)
 
 ## Highlights
 

@@ -1,13 +1,14 @@
-# Screenshots
+# AI Voice Notes 1.0.1
 
-English screenshots used in the project README. Each screen has matching
-`-light.jpg` and `-dark.jpg` files; the README selects the image for the reader's color theme.
+Captured on a Samsung Galaxy S22 Ultra using the Android app with sample notes and synthetic speech. Recording and processing states were staged for capture. Each image is 1080 × 2220 pixels with the status bar removed.
 
-- `notes-list` — completed notes with generated titles and summaries
-- `processing` — a new recording being processed
-- `note-details` — transcription, summary, and audio playback
-- `models` — cloud transcription model selection
-- `offline-models` — installed and active on-device Russian speech model
-- `settings` — appearance and language settings
-
-The original 1080 × 2241 JPEG screenshots are preserved without resizing or cropping.
+| Screen | Light | Dark |
+| --- | --- | --- |
+| Notes by date | [Light](notes-list-light.jpg) | [Dark](notes-list-dark.jpg) |
+| Recording | [Light](recording-light.jpg) | [Dark](recording-dark.jpg) |
+| Transcription | [Light](processing-light.jpg) | [Dark](processing-dark.jpg) |
+| Summary in progress | [Light](summary-light.jpg) | [Dark](summary-dark.jpg) |
+| Playback and transcript | [Light](note-details-light.jpg) | [Dark](note-details-dark.jpg) |
+| First-run model selection | [Light](models-light.jpg) | [Dark](models-dark.jpg) |
+| Installed speech model | [Light](offline-models-light.jpg) | [Dark](offline-models-dark.jpg) |
+| Appearance | [Light](settings-light.jpg) | [Dark](settings-dark.jpg) |
