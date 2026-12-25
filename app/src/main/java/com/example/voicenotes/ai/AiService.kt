@@ -18,20 +18,22 @@ internal fun parseAiResponse(raw: String): AiSummary {
     val trimmed = raw.trim()
     val unfenced = trimmed.replace(FENCE_START, "").replace(FENCE_END, "").trim()
     val candidate = extractJsonObject(unfenced) ?: unfenced
-    return runCatching {
-        val obj = lenientJson.parseToJsonElement(candidate) as? JsonObject
-            ?: return AiSummary("Voice note", trimmed.take(200))
-        val title = obj.stringField("title")?.takeIf(String::isNotBlank) ?: "Voice note"
-        val summary = obj.stringField("summary")?.takeIf(String::isNotBlank)
-            ?: candidate.take(200).ifBlank { trimmed.take(200) }
-        AiSummary(title, summary)
-    }.getOrElse { AiSummary("Voice note", trimmed.take(200)) }
+    val parsed = parseAiJson(candidate) ?: return AiSummary("Voice note", trimmed.take(200))
+    return AiSummary(
+        parsed.title.ifBlank { "Voice note" },
+        parsed.summary.ifBlank { candidate.take(200) }
+    )
+}
+
+internal fun parseAiJson(candidate: String): AiSummary? {
+    val obj = runCatching { lenientJson.parseToJsonElement(candidate) as? JsonObject }.getOrNull() ?: return null
+    return AiSummary(obj.stringField("title").orEmpty(), obj.stringField("summary").orEmpty())
 }
 
 private fun JsonObject.stringField(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content?.trim()
 
-private fun extractJsonObject(text: String): String? {
+internal fun extractJsonObject(text: String): String? {
     val start = text.indexOf('{')
     val end = text.lastIndexOf('}')
     return if (start >= 0 && end > start) text.substring(start, end + 1) else null

@@ -73,15 +73,23 @@ internal fun searchPreview(note: NoteUi, query: String): String {
     val base = note.summary.ifBlank { note.previewText }
     val q = query.trim()
     if (q.isEmpty()) return base
-    val source = when {
-        base.contains(q, ignoreCase = true) -> base
-        note.rawText.contains(q, ignoreCase = true) -> note.rawText
-        else -> return base
-    }
-    val at = source.indexOf(q, ignoreCase = true)
-    if (at <= SEARCH_CONTEXT_CHARS) return source
-    val start = source.lastIndexOf(' ', at - SEARCH_CONTEXT_CHARS).let { if (it < 0) 0 else it + 1 }
-    return if (start > 0) "…" + source.substring(start).trim() else source
+    return searchSnippet(base, q) ?: searchSnippet(note.rawText, q) ?: base
+}
+
+private fun searchSnippet(source: String, query: String): String? {
+    val at = source.indexOf(query, ignoreCase = true)
+    if (at < 0) return null
+
+    // Prefer a whole word, but keep the hit close even inside a long URL.
+    val contextStart = (at - SEARCH_CONTEXT_CHARS).coerceAtLeast(0)
+    var start = (contextStart downTo maxOf(0, contextStart - 8))
+        .firstOrNull { it == 0 || source[it - 1].isWhitespace() } ?: contextStart
+    var end = minOf(source.length, at + query.length + SEARCH_TRAILING_CHARS)
+    if (start > 0 && source[start].isLowSurrogate()) start--
+    if (end < source.length && source[end].isLowSurrogate()) end++
+
+    val snippet = source.substring(start, end).replace('\n', ' ').replace('\r', ' ').trim()
+    return (if (start > 0) "…" else "") + snippet + (if (end < source.length) "…" else "")
 }
 
 internal fun highlightMatches(text: String, query: String, style: SpanStyle): AnnotatedString {
@@ -100,6 +108,7 @@ internal fun highlightMatches(text: String, query: String, style: SpanStyle): An
 }
 
 private const val SEARCH_CONTEXT_CHARS = 24
+private const val SEARCH_TRAILING_CHARS = 100
 
 private enum class FailureCategory { LOCAL_MODEL, CLOUD_QUOTA, CLOUD_SUBSCRIPTION, CLOUD_AUDIO_TOO_LONG, GENERIC }
 

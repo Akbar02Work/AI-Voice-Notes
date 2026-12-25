@@ -23,7 +23,9 @@ class AndroidAudioDecoder @Inject constructor() {
             extractor.selectTrack(trackIndex)
             val inputFormat = extractor.getTrackFormat(trackIndex)
             val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: throw LocalInferenceException("Unknown recording format")
-            codec = MediaCodec.createDecoderByType(mime).apply { configure(inputFormat, null, null, 0); start() }
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(inputFormat, null, null, 0)
+            codec.start()
             decodeTrack(extractor, codec, inputFormat, onPcmChunk)
         } catch (error: LocalInferenceException) {
             throw error
@@ -59,6 +61,7 @@ class AndroidAudioDecoder @Inject constructor() {
             if (!inputEnded) {
                 val inputIndex = codec.dequeueInputBuffer(0)
                 if (inputIndex >= 0) {
+                    idleDrains = 0
                     val inputBuffer = codec.getInputBuffer(inputIndex) ?: throw LocalInferenceException("Audio decoder input is unavailable")
                     val sampleSize = extractor.readSampleData(inputBuffer, 0)
                     if (sampleSize < 0) {
@@ -74,7 +77,8 @@ class AndroidAudioDecoder @Inject constructor() {
             when (val outputIndex = codec.dequeueOutputBuffer(info, if (queuedAudio) 0L else CODEC_TIMEOUT_US)) {
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> { outputFormat = codec.outputFormat; idleDrains = 0 }
                 MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (inputEnded && ++idleDrains >= MAX_IDLE_DRAINS_AFTER_EOS) {
+                    // A stalled codec may stop accepting input before we can queue end-of-stream.
+                    if (!queuedAudio && ++idleDrains >= MAX_IDLE_DRAINS) {
                         throw LocalInferenceException("Audio decoder timed out before the output stream ended")
                     }
                 }
@@ -120,19 +124,21 @@ class AndroidAudioDecoder @Inject constructor() {
                 else -> decodeFrames(frames, channelCount) {
                     val bits = (arr[bi].toInt() and 0xff) or ((arr[bi + 1].toInt() and 0xff) shl 8) or
                         ((arr[bi + 2].toInt() and 0xff) shl 16) or (arr[bi + 3].toInt() shl 24)
-                    bi += 4; Float.fromBits(bits).coerceIn(-1f, 1f)
+                    bi += 4; Float.fromBits(bits).clampPcm()
                 }
             }
         } else {
             when (encoding) {
                 AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(frames, channelCount) { buffer.short / 32768f }
                 AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(frames, channelCount) { ((buffer.get().toInt() and 0xff) - 128) / 128f }
-                else -> decodeFrames(frames, channelCount) { buffer.float.coerceIn(-1f, 1f) }
+                else -> decodeFrames(frames, channelCount) { buffer.float.clampPcm() }
             }
         }
         buffer.position(pos + totalSamples * sampleBytes)
         return out
     }
+
+    private fun Float.clampPcm(): Float = if (isNaN()) 0f else coerceIn(-1f, 1f)
 
     private inline fun decodeFrames(frames: Int, channelCount: Int, nextSample: () -> Float): FloatArray {
         val out = FloatArray(frames)
@@ -153,6 +159,6 @@ class AndroidAudioDecoder @Inject constructor() {
     private companion object {
         const val CODEC_TIMEOUT_US = 10_000L
         const val DEFAULT_SAMPLE_RATE = 16_000
-        const val MAX_IDLE_DRAINS_AFTER_EOS = 200
+        const val MAX_IDLE_DRAINS = 200
     }
 }

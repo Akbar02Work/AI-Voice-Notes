@@ -62,6 +62,31 @@ class LocalModelCatalogTest {
     }
 
     @Test
+    fun `local summaries never use raw JSON when the model omits the summary`() {
+        val transcript = "Project meeting starts on Friday."
+        for (output in listOf(
+            """{"title":"Project meeting"}""",
+            """{"title":"Project meeting","summary":null}""",
+            """{"title":"Project meeting","summary":"  "}""",
+            """{"title":"Project meeting","summary":["Friday"]}"""
+        )) {
+            assertNull(output, parseLocalLlmSummary(output, transcript))
+        }
+
+        val valid = parseLocalLlmSummary("""{"summary":"Project meeting."}""", transcript)
+        assertEquals(AiSummary("Project meeting", "Project meeting."), valid)
+    }
+
+    @Test
+    fun `short local summaries still need support from the transcript`() {
+        val transcript = "Завтра нужно проверить документы перед встречей."
+        assertNull(parseLocalLlmSummary("Саммари: Купить молоко.", transcript))
+        assertNull(parseLocalLlmSummary("Summary: Buy tea.", "Call the dentist tomorrow."))
+        assertEquals("Проверить документы.", parseLocalLlmSummary("Саммари: Проверить документы.", transcript)?.summary)
+        assertEquals("Buy tea.", parseLocalLlmSummary("Summary: Buy tea.", "Buy tea after work.")?.summary)
+    }
+
+    @Test
     fun `local llm prompt matches language, caps titles, and rejects hallucinations`() {
         assertEquals(SummaryLanguage.RU, detectSummaryLanguage("Нужно завтра в 9 позвонить Алексею по релизу"))
         assertEquals(SummaryLanguage.EN, detectSummaryLanguage("We need to review the quarterly architecture plan"))

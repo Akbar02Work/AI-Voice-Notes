@@ -58,7 +58,7 @@ class AndroidAudioDecoderTest {
 
     @Test
     fun `decodePcm clamps out-of-range and infinite floats without producing NaN during downmix`() {
-        val specials = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -100f, 100f, -1f, 0f, 1f, 0.5f)
+        val specials = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -100f, 100f, -1f, 0f, Float.NaN, 0.5f)
         for (direct in listOf(false, true)) {
             val buf = (if (direct) ByteBuffer.allocateDirect(specials.size * 4) else ByteBuffer.allocate(specials.size * 4))
                 .order(ByteOrder.LITTLE_ENDIAN)
@@ -67,6 +67,7 @@ class AndroidAudioDecoderTest {
 
             for (channels in listOf(1, 2, 4)) {
                 val decoded = decoder.decodePcm(buf.duplicate(), channels, AudioFormat.ENCODING_PCM_FLOAT)
+                if (channels == 2) assertEquals(0.25f, decoded.last(), 0.0001f)
                 for (sample in decoded) {
                     assertFalse("PCM output must not be NaN (direct=$direct)", sample.isNaN())
                     assertFalse("PCM output must not be Inf (direct=$direct)", sample.isInfinite())
@@ -130,6 +131,23 @@ class AndroidAudioDecoderTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    @Test
+    fun `decodeTrack times out when the codec stalls before accepting input`() {
+        val codec = mockk<MediaCodec>()
+        every { codec.dequeueInputBuffer(0) } returns MediaCodec.INFO_TRY_AGAIN_LATER
+        var polls = 0
+        every { codec.dequeueOutputBuffer(any(), any()) } answers {
+            check(++polls <= 500) { "Decoder never stopped polling" }
+            MediaCodec.INFO_TRY_AGAIN_LATER
+        }
+
+        val error = runCatching {
+            decoder.decodeTrack(mockk(), codec, mockk()) { _, _ -> error("No audio was queued") }
+        }.exceptionOrNull()
+
+        assertTrue("Expected a decoder timeout, got $error", error is LocalInferenceException)
     }
 
     @Test

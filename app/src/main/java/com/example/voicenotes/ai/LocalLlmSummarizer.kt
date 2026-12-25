@@ -164,11 +164,9 @@ internal fun parseLocalLlmSummary(
         .trim()
 
     // Support JSON responses if a model emits JSON despite the two-line template.
-    if (unfenced.contains('{') && unfenced.contains('}')) {
-        val fromJson = parseJsonCandidate(unfenced)
-        if (fromJson != null) {
-            return finalizeLocalSummary(fromJson.title, fromJson.summary, transcript, textProcessor)
-        }
+    val fromJson = extractJsonObject(unfenced)?.let(::parseAiJson)
+    if (fromJson != null) {
+        return finalizeLocalSummary(fromJson.title, fromJson.summary, transcript, textProcessor)
     }
 
     var title: String? = null
@@ -199,16 +197,6 @@ internal fun parseLocalLlmSummary(
     return finalizeLocalSummary(title, summary, transcript, textProcessor)
 }
 
-private fun parseJsonCandidate(text: String): AiSummary? {
-    val start = text.indexOf('{')
-    val end = text.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    val candidate = text.substring(start, end + 1)
-    val parsed = parseAiResponse(candidate)
-    if (parsed.title == "Voice note" && parsed.summary == candidate.take(200)) return null
-    return parsed
-}
-
 private fun finalizeLocalSummary(
     rawTitle: String?,
     rawSummary: String,
@@ -230,9 +218,10 @@ internal fun isSummaryGrounded(summary: String, transcript: String): Boolean {
     if (summary.length > maxAllowedLen) return false
 
     val sourceStems = extractContentStems(transcript)
-    if (sourceStems.isEmpty()) return true
     val summaryStems = extractContentStems(summary)
-    if (summaryStems.size < 3) return true
+    if (summaryStems.isEmpty()) {
+        return transcript.contains(summary.trimEnd('.', '!', '?', '…'), ignoreCase = true)
+    }
 
     val matched = summaryStems.count { it in sourceStems }
     return matched * 100 >= summaryStems.size * MIN_GROUNDING_PERCENT
