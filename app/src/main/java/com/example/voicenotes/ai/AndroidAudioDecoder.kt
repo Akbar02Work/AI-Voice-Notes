@@ -48,7 +48,7 @@ class AndroidAudioDecoder @Inject constructor() {
         }
     }
 
-    private fun decodeTrack(
+    internal fun decodeTrack(
         extractor: MediaExtractor,
         codec: MediaCodec,
         inputFormat: MediaFormat,
@@ -58,8 +58,10 @@ class AndroidAudioDecoder @Inject constructor() {
         var inputEnded = false
         var outputEnded = false
         var outputFormat = inputFormat
+        var idlePolls = 0
 
         while (!outputEnded) {
+            var queuedInput = false
             if (!inputEnded) {
                 val inputIndex = codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
                 if (inputIndex >= 0) {
@@ -85,12 +87,21 @@ class AndroidAudioDecoder @Inject constructor() {
                         )
                         extractor.advance()
                     }
+                    queuedInput = true
                 }
             }
 
-            when (val outputIndex = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)) {
+            val outputIndex = codec.dequeueOutputBuffer(bufferInfo, CODEC_TIMEOUT_US)
+            // A codec can stall both before accepting input and while draining the last frames.
+            if (!queuedInput && outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (++idlePolls >= MAX_IDLE_POLLS) {
+                    throw LocalInferenceException("Audio decoder timed out before the output stream ended")
+                }
+                continue
+            }
+            idlePolls = 0
+            when (outputIndex) {
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = codec.outputFormat
-                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                 else -> if (outputIndex >= 0) {
                     if (bufferInfo.size > 0) {
                         val outputBuffer = codec.getOutputBuffer(outputIndex)
@@ -128,7 +139,8 @@ class AndroidAudioDecoder @Inject constructor() {
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         val interleaved = when (encoding) {
             AudioFormat.ENCODING_PCM_FLOAT -> FloatArray(buffer.remaining() / Float.SIZE_BYTES) {
-                buffer.float.coerceIn(-1f, 1f)
+                val sample = buffer.float
+                if (sample.isNaN()) 0f else sample.coerceIn(-1f, 1f)
             }
             AudioFormat.ENCODING_PCM_16BIT -> FloatArray(buffer.remaining() / Short.SIZE_BYTES) {
                 buffer.short / 32768f
@@ -155,6 +167,7 @@ class AndroidAudioDecoder @Inject constructor() {
 
     private companion object {
         const val CODEC_TIMEOUT_US = 10_000L
+        const val MAX_IDLE_POLLS = 200
         const val DEFAULT_SAMPLE_RATE = 16_000
     }
 }
