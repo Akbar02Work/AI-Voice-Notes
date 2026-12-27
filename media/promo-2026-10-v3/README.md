@@ -31,6 +31,8 @@ and the music ducks under each line. The 9:16 and 9:19 cuts retain the same sync
 
 ## Render targets
 
+The default H.264 export uses CRF 8 and 320 kbps AAC. Set `CRF` to adjust compression, `SCALE` for standard film exports or `WEB_SCALE` for the website video and poster. Both scales default to 1.
+
 - `./render.sh website` — dark/light 1080 × 2280 (9:19) films and posters for the website.
 - `./render.sh film` — dark/light 1920 × 1080 and 1080 × 1920 social films.
 - `./render.sh posters` — social posters at 11.8 seconds of film time.
