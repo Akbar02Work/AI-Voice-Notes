@@ -21,6 +21,31 @@ class AndroidAudioDecoderTest {
     private val decoder = AndroidAudioDecoder()
 
     @Test
+    fun `input progress resets the timeout between two short stalls`() {
+        val codec = mockk<MediaCodec>(relaxed = true)
+        val extractor = mockk<MediaExtractor>()
+        val input = ByteBuffer.allocate(16)
+        var polls = 0
+        every { codec.dequeueInputBuffer(any()) } answers {
+            if (polls == 150) 0 else MediaCodec.INFO_TRY_AGAIN_LATER
+        }
+        every { codec.getInputBuffer(0) } returns input
+        every { extractor.readSampleData(input, 0) } returns -1
+        every { codec.dequeueOutputBuffer(any(), any()) } answers {
+            if (++polls < 300) {
+                MediaCodec.INFO_TRY_AGAIN_LATER
+            } else {
+                firstArg<MediaCodec.BufferInfo>().flags = MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                0
+            }
+        }
+
+        AndroidAudioDecoder().decodeTrack(extractor, codec, mockk()) { _, _ ->
+            error("No audio was queued")
+        }
+    }
+
+    @Test
     fun `decodePcm converts 8-bit 16-bit and float PCM across heap and direct buffers and ignores incomplete trailing bytes`() {
         for (direct in listOf(false, true)) {
             fun bufOf(bytes: ByteArray, offset: Int = 0, limit: Int = bytes.size): ByteBuffer =
