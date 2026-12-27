@@ -3,11 +3,14 @@ package com.example.voicenotes.util
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 
-/** Opens [url] in the browser or the app that handles it. Returns false if nothing can. */
+internal const val SUPPORT_EMAIL = "Akbar02work@gmail.com"
+
 fun openExternalUrl(context: Context, url: String): Boolean = try {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val uri = url.toUri()
+    val action = if (uri.scheme == "mailto") Intent.ACTION_SENDTO else Intent.ACTION_VIEW
+    context.startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     true
 } catch (_: ActivityNotFoundException) {
     false

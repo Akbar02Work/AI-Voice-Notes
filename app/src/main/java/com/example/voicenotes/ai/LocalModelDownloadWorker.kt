@@ -87,7 +87,7 @@ class LocalModelDownloadWorker(appContext: Context, params: WorkerParameters) : 
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failure(error.message ?: "Model download failed")
+            failure(if (error is InsufficientStorage) "STORAGE" else "DOWNLOAD")
         }
     }
 
@@ -189,6 +189,8 @@ class LocalModelDownloadWorker(appContext: Context, params: WorkerParameters) : 
         moveFile(partial, complete)
     }
 
+    private class InsufficientStorage : IOException()
+
     private fun checkFreeSpace(artifact: LocalModelArtifact, staging: File) {
         val alreadyStaged = LocalModelManager.stagingBytes(artifact, staging)
         val remaining = (artifact.downloadSizeBytes - alreadyStaged).coerceAtLeast(0L)
@@ -200,7 +202,7 @@ class LocalModelDownloadWorker(appContext: Context, params: WorkerParameters) : 
         val required = remaining + extraInstallOverhead + safetyBuffer
         val available = StatFs(applicationContext.filesDir.absolutePath).availableBytes
         if (available < required) {
-            throw IOException("Not enough storage. Free at least ${(required - available + 1_048_575) / 1_048_576} MB more.")
+            throw InsufficientStorage()
         }
     }
 

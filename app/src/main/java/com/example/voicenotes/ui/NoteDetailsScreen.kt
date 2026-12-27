@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -32,14 +33,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.voicenotes.NoteUi
@@ -54,6 +57,7 @@ import com.example.voicenotes.resolveDisplayTitle
 import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
+import com.example.voicenotes.util.AppError
 import com.example.voicenotes.util.AudioDurationCache
 import com.example.voicenotes.util.AudioPlayer
 import com.example.voicenotes.util.AudioWaveformExtractor
@@ -72,18 +76,17 @@ fun NoteDetailsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val processingStages by NoteProcessingProgress.stages.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val spacing = MaterialTheme.spacing
     val cs = MaterialTheme.colorScheme
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val compactHeight = isCompactTopBarHeight()
     val exportText = rememberNoteTextExporter(snackbarHostState)
 
     var overflowExpanded by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
+    var showReprocessDialog by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
@@ -104,6 +107,23 @@ fun NoteDetailsScreen(
             snackbarHostState.showSnackbar(context.getString(messageRes), duration = SnackbarDuration.Short)
         }
     }
+
+    if (showReprocessDialog && note?.processingErrorCode == "CLOUD_LIMIT") {
+        LaunchedEffect(note.id) {
+            showReprocessDialog = false
+            if (uiState.hasLocalModelSelected) viewModel.retryNoteLocally() else onSettingsClick()
+        }
+    } else if (showReprocessDialog) {
+        ReprocessDialog(onDismiss = { showReprocessDialog = false }, onConfirm = { forceLocal ->
+            showReprocessDialog = false
+            when {
+                !forceLocal -> viewModel.retryNote()
+                uiState.hasLocalModelSelected -> viewModel.retryNoteLocally()
+                else -> onSettingsClick()
+            }
+        })
+    }
+    if (showReportDialog) ReportResultDialog(onDismiss = { showReportDialog = false })
 
     if (showEditDialog && note != null) {
         RenameNoteDialog(
@@ -148,18 +168,27 @@ fun NoteDetailsScreen(
     }
 
     Scaffold(
-        modifier = Modifier.adaptiveTopBarNestedScroll(scrollBehavior, compactHeight),
         containerColor = cs.surface,
         snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
-            AdaptiveCollapsingTopBar(
-                title = displayTitle,
-                scrollBehavior = scrollBehavior,
-                onBackClick = onBackClick,
-                maxLines = 2,
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (note?.isPinned == true) {
+                            Icon(Icons.Filled.PushPin, stringResource(R.string.notes_section_pinned), Modifier.size(16.dp))
+                        }
+                        Text(note?.formattedDate.orEmpty(), style = MaterialTheme.typography.labelLarge)
+                    }
+                },
+                navigationIcon = {
+                    HeaderPillIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back_button),
+                        onClick = onBackClick
+                    )
+                },
                 actions = {
                     if (note != null) {
-                        val shareChooserTitle = stringResource(R.string.notes_action_share)
                         Box {
                             HeaderPillIconButton(
                                 icon = Icons.Default.MoreVert,
@@ -187,38 +216,41 @@ fun NoteDetailsScreen(
                                         showEditDialog = true
                                     }
                                 )
-                                AppOverflowMenuItem(
-                                    text = stringResource(R.string.notes_action_share),
-                                    icon = Icons.Outlined.Share,
-                                    onClick = {
-                                        overflowExpanded = false
-                                        shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note), shareChooserTitle)
-                                    }
-                                )
-                                AppOverflowMenuItem(
-                                    text = stringResource(R.string.notes_action_copy),
-                                    icon = Icons.Outlined.ContentCopy,
-                                    onClick = {
-                                        overflowExpanded = false
-                                        clipboard.setText(AnnotatedString(buildNoteExportText(displayTitle, note)))
-                                        showCopiedSnackbar(R.string.notes_copied_snackbar)
-                                    }
-                                )
-                                AppOverflowMenuItem(
-                                    text = stringResource(R.string.note_details_action_export_txt),
-                                    icon = Icons.Outlined.FileDownload,
-                                    onClick = {
-                                        overflowExpanded = false
-                                        exportText(displayTitle, buildNoteExportText(displayTitle, note))
-                                    }
-                                )
-                                reprocessLabelRes(note.status)?.let { labelRes ->
+                                if (note.hasExportableText) {
+                                    AppOverflowMenuItem(
+                                        text = stringResource(R.string.notes_action_share),
+                                        icon = Icons.Outlined.Share,
+                                        onClick = {
+                                            overflowExpanded = false
+                                            shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note))
+                                        }
+                                    )
+                                    AppOverflowMenuItem(
+                                        text = stringResource(R.string.notes_action_copy),
+                                        icon = Icons.Outlined.ContentCopy,
+                                        onClick = {
+                                            overflowExpanded = false
+                                            if (copyNoteText(context, buildNoteExportText(displayTitle, note))) {
+                                                showCopiedSnackbar(R.string.notes_copied_snackbar)
+                                            }
+                                        }
+                                    )
+                                    AppOverflowMenuItem(
+                                        text = stringResource(R.string.note_details_action_export_txt),
+                                        icon = Icons.Outlined.FileDownload,
+                                        onClick = {
+                                            overflowExpanded = false
+                                            exportText(displayTitle, buildNoteExportText(displayTitle, note))
+                                        }
+                                    )
+                                }
+                                reprocessLabelRes(note)?.let { labelRes ->
                                     AppOverflowMenuItem(
                                         text = stringResource(labelRes),
                                         icon = Icons.Default.Refresh,
                                         onClick = {
                                             overflowExpanded = false
-                                            viewModel.retryNote()
+                                            showReprocessDialog = true
                                         }
                                     )
                                 }
@@ -255,24 +287,8 @@ fun NoteDetailsScreen(
                 val isProcessing = note.status == NoteStatus.PROCESSING
                 val stage = processingStages[note.id]
 
-                // Metadata row (date + optional pin)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (note.isPinned) {
-                        Icon(
-                            imageVector = Icons.Filled.PushPin,
-                            contentDescription = stringResource(R.string.notes_section_pinned),
-                            modifier = Modifier.size(14.dp),
-                            tint = cs.primary
-                        )
-                    }
-                    Text(
-                        text = note.formattedDate,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurfaceVariant
-                    )
+                SelectionContainer {
+                    Text(displayTitle, style = MaterialTheme.typography.headlineSmall)
                 }
 
                 // 1. Audio player ALWAYS above status/error card
@@ -289,7 +305,7 @@ fun NoteDetailsScreen(
                         stage = stage,
                         inferenceMode = uiState.inferenceMode,
                         hasLocalModelSelected = uiState.hasLocalModelSelected,
-                        onRetry = viewModel::retryNote,
+                        onRetry = { showReprocessDialog = true },
                         onRetryLocally = viewModel::retryNoteLocally,
                         onOpenSettings = onSettingsClick
                     )
@@ -297,11 +313,10 @@ fun NoteDetailsScreen(
 
                 // 3. Summary and transcription stacked: the AI summary can always be checked against
                 // the words that were actually said, without switching tabs.
-                val summaryReady = note.summary.isNotBlank() &&
-                    (note.status == NoteStatus.SYNCED || note.processingError != null)
+                val summaryReady = note.hasSummary
                 val transcriptionReady = note.rawText.isNotBlank()
 
-                if (summaryReady || isProcessing) {
+                if (isProcessing || ((summaryReady || note.status == NoteStatus.SYNCED) && note.summary.trim() != note.rawText.trim())) {
                     NoteTextSection(
                         title = stringResource(R.string.note_details_summary),
                         icon = Icons.Outlined.AutoAwesome,
@@ -326,6 +341,12 @@ fun NoteDetailsScreen(
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = cs.onSecondaryContainer.copy(alpha = 0.72f)
                                     )
+                                } else if (!summaryReady) {
+                                    Text(
+                                        text = stringResource(R.string.details_summary_unavailable),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = cs.onSecondaryContainer
+                                    )
                                 } else {
                                     SelectionContainer {
                                         Text(
@@ -339,7 +360,11 @@ fun NoteDetailsScreen(
                         }
                         if (summaryReady && !isProcessing) {
                             Text(
-                                text = stringResource(R.string.note_details_ai_disclaimer),
+                                text = stringResource(when (note.processingMode) {
+                                    "LOCAL" -> R.string.details_summary_local
+                                    "CLOUD" -> R.string.details_summary_cloud
+                                    else -> R.string.details_summary_unknown
+                                }),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -348,43 +373,60 @@ fun NoteDetailsScreen(
                     }
                 }
 
-                NoteTextSection(
-                    title = stringResource(R.string.note_details_transcription),
-                    icon = Icons.AutoMirrored.Outlined.Notes,
-                    copyText = note.rawText.trim().takeIf { transcriptionReady },
-                    copyDescription = stringResource(R.string.cd_copy_transcription),
-                    onCopied = { showCopiedSnackbar(R.string.note_details_transcription_copied) },
-                    resetKey = note.id
-                ) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
-                        color = cs.surfaceContainerLow,
-                        contentColor = cs.onSurface,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+                if (transcriptionReady || isProcessing) {
+                    NoteTextSection(
+                        title = stringResource(R.string.note_details_transcription),
+                        icon = Icons.AutoMirrored.Outlined.Notes,
+                        copyText = note.rawText.trim().takeIf { transcriptionReady },
+                        copyDescription = stringResource(R.string.cd_copy_transcription),
+                        onCopied = { showCopiedSnackbar(R.string.note_details_transcription_copied) },
+                        resetKey = note.id
                     ) {
-                        Box(Modifier.fillMaxWidth().padding(spacing.large)) {
-                            when {
-                                isProcessing && !transcriptionReady ->
-                                    ProcessingRow(processingStageLabel(stage), cs.onSurfaceVariant)
-                                transcriptionReady -> SelectionContainer {
-                                    Text(
-                                        text = note.rawText,
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = cs.surfaceContainerLow,
+                            contentColor = cs.onSurface,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+                        ) {
+                            Box(Modifier.fillMaxWidth().padding(spacing.large)) {
+                                when {
+                                    isProcessing && !transcriptionReady ->
+                                        ProcessingRow(processingStageLabel(stage), cs.onSurfaceVariant)
+                                    transcriptionReady -> SelectionContainer {
+                                        Text(
+                                            text = note.rawText,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = cs.onSurface
+                                        )
+                                    }
+                                    else -> Text(
+                                        text = stringResource(R.string.note_details_content_pending),
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = cs.onSurface
+                                        color = cs.onSurfaceVariant
                                     )
                                 }
-                                else -> Text(
-                                    text = stringResource(R.string.note_details_content_pending),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = cs.onSurfaceVariant
-                                )
                             }
                         }
                     }
-                }
 
-                Spacer(Modifier.height(spacing.huge))
+                    Spacer(Modifier.height(spacing.huge))
+                }
+                if (transcriptionReady && !isProcessing) {
+                    if (note.rawText.trim() == note.summary.trim() || !summaryReady) {
+                        Text(
+                            stringResource(when (note.processingMode) {
+                                "LOCAL" -> R.string.transcript_local
+                                "CLOUD" -> R.string.transcript_cloud
+                                else -> R.string.transcript_check
+                            }),
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { showReportDialog = true }) {
+                        Text(stringResource(R.string.details_report_result))
+                    }
+                }
             }
         }
     }
@@ -402,8 +444,8 @@ private fun NoteTextSection(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var copied by remember(resetKey) { mutableStateOf(false) }
     var resetJob by remember(resetKey) { mutableStateOf<Job?>(null) }
 
@@ -426,7 +468,7 @@ private fun NoteTextSection(
                 contentDescription = copyDescription,
                 onClick = {
                     val text = copyText ?: return@CopyTextButton
-                    clipboard.setText(AnnotatedString(text))
+                    if (!copyNoteText(context, text)) return@CopyTextButton
                     copied = true
                     resetJob?.cancel()
                     resetJob = scope.launch {
@@ -532,34 +574,35 @@ private fun CalmNoteStatusSection(
     }
 
     val detail = note.processingErrorDetail.trim()
-    val detailLower = detail.lowercase()
+    val detailLower = if (note.processingErrorCode == null) detail.lowercase() else ""
+    val code = note.processingErrorCode
     val isDraft = note.status == NoteStatus.DRAFT
     val isCloudQuotaError = note.status == NoteStatus.FAILED && (
-        detailLower.contains("quota") || detailLower.contains("квот")
+        code == "CLOUD_QUOTA" || detailLower.contains("quota") || detailLower.contains("квот")
         )
     val isCloudSubscriptionError = note.status == NoteStatus.FAILED && (
-        detailLower.contains("subscription") ||
+        code == "CLOUD_INACTIVE" || detailLower.contains("subscription") ||
             detailLower.contains("подписк") ||
             detailLower.contains("not connected") ||
             detailLower.contains("session expired")
         )
     val isCloudAudioTooLongError = note.status == NoteStatus.FAILED && (
-        detailLower.contains("too long") ||
+        code == "CLOUD_LIMIT" || detailLower.contains("too long") ||
             detailLower.contains("too large") ||
             detailLower.contains("exceeds") ||
             detailLower.contains("слишком длин")
         )
     val isCloudProcessingRefunded = note.status == NoteStatus.FAILED && (
-        detailLower.contains("refunded") || detailLower.contains("возвращ")
+        code == "CLOUD_REFUNDED" || detailLower.contains("refunded") || detailLower.contains("возвращ")
         )
     val isCloudAnyError = isCloudQuotaError ||
         isCloudSubscriptionError ||
         isCloudAudioTooLongError ||
         isCloudProcessingRefunded ||
-        (note.status == NoteStatus.FAILED && detailLower.contains("cloud ai"))
+        (note.status == NoteStatus.FAILED && (code?.startsWith("CLOUD_") == true || detailLower.contains("cloud ai")))
 
     val isLocalModelSetupError = note.status == NoteStatus.FAILED && !isCloudAnyError && (
-        (inferenceMode == InferenceMode.LOCAL && !hasLocalModelSelected) ||
+        code == "LOCAL_MODEL" || (code == null && inferenceMode == InferenceMode.LOCAL && !hasLocalModelSelected) ||
             detailLower.contains("local model") ||
             detailLower.contains("offline model") ||
             detailLower.contains("not installed") ||
@@ -573,16 +616,22 @@ private fun CalmNoteStatusSection(
         if (isDraft) R.string.note_details_draft_heading else R.string.note_details_error_heading
     )
     val bodyText = when {
-        isDraft -> stringResource(R.string.note_details_draft_body)
+        code == "AUDIO_ONLY" -> stringResource(R.string.details_audio_only)
+        code == "OFFLINE" -> stringResource(R.string.details_offline)
+        code == "CLOUD_PENDING" -> stringResource(R.string.details_cloud_pending)
+        isDraft -> stringResource(R.string.details_draft_body)
         isCloudQuotaError -> stringResource(R.string.note_details_error_body_cloud_quota)
         isCloudSubscriptionError -> stringResource(R.string.note_details_error_body_cloud_subscription)
         isCloudAudioTooLongError -> stringResource(R.string.note_details_error_body_cloud_too_long)
         isCloudProcessingRefunded -> stringResource(R.string.note_details_error_body_cloud_refunded)
         isLocalModelSetupError -> stringResource(R.string.note_details_error_body_local_setup)
-        detail.isNotBlank() -> stringResource(R.string.note_details_error_body_generic_with_detail, detail)
+        code == "CLOUD_EXPIRED" -> stringResource(R.string.details_expired)
+        code == "NO_SPEECH" -> stringResource(R.string.details_no_speech)
+        code == "MISSING_AUDIO" -> stringResource(R.string.details_audio_missing)
         else -> stringResource(R.string.note_details_error_body_generic)
     }
-    val openSettingsAsPrimary = isLocalModelSetupError || isCloudSubscriptionError
+    val openSettingsAsPrimary = isLocalModelSetupError || isCloudSubscriptionError || isCloudAudioTooLongError ||
+        (inferenceMode == InferenceMode.LOCAL && !hasLocalModelSelected)
     val primaryActionLabel = if (openSettingsAsPrimary) {
         stringResource(R.string.note_details_action_open_settings)
     } else {
@@ -610,7 +659,7 @@ private fun CalmNoteStatusSection(
                     horizontalArrangement = Arrangement.spacedBy(spacing.small)
                 ) {
                     Icon(
-                        imageVector = if (isDraft) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline,
+                        imageVector = if (isDraft) Icons.Outlined.Mic else Icons.Outlined.ErrorOutline,
                         contentDescription = null,
                         tint = accentColor,
                         modifier = Modifier.size(22.dp)
@@ -642,9 +691,9 @@ private fun CalmNoteStatusSection(
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
-                if (showLocalFallback) {
+                if (showLocalFallback && hasLocalModelSelected) {
                     OutlinedButton(
-                        onClick = if (hasLocalModelSelected) onRetryLocally else onOpenSettings,
+                        onClick = onRetryLocally,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
@@ -662,12 +711,6 @@ private fun CalmNoteStatusSection(
             }
         }
 
-        TextButton(onClick = onOpenSettings) {
-            Text(
-                text = stringResource(R.string.note_details_change_processing_model),
-                style = MaterialTheme.typography.labelLarge
-            )
-        }
     }
 }
 
@@ -718,9 +761,11 @@ private fun AudioPlayerCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 FilledTonalIconButton(
+                    enabled = state.error != AppError.AudioFileMissing,
                     onClick = {
                         when {
-                            state.isPlaying -> audioPlayer.pause()
+                            state.isPlaying || (state.isPreparing && state.playWhenReady) -> audioPlayer.pause()
+                            state.error != null -> onPlayFromStart()
                             state.currentPosition in 1 until state.duration -> audioPlayer.resume()
                             else -> onPlayFromStart()
                         }
@@ -733,8 +778,8 @@ private fun AudioPlayerCard(
                     )
                 ) {
                     Icon(
-                        imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = stringResource(if (state.isPlaying) R.string.cd_note_pause else R.string.cd_note_play),
+                        imageVector = if (state.isPlaying || (state.isPreparing && state.playWhenReady)) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = stringResource(if (state.isPlaying || (state.isPreparing && state.playWhenReady)) R.string.cd_note_pause else R.string.cd_note_play),
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -747,7 +792,17 @@ private fun AudioPlayerCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
-                            .semantics { contentDescription = seekDesc }
+                            .semantics {
+                                contentDescription = seekDesc
+                                stateDescription = "${formatMillis(displayedPositionMs)} / ${formatMillis(state.duration)}"
+                                if (state.duration > 0) {
+                                    progressBarRangeInfo = ProgressBarRangeInfo(activeFraction, 0f..1f)
+                                    setProgress { value ->
+                                        audioPlayer.seekTo((value.coerceIn(0f, 1f) * state.duration).toInt())
+                                        true
+                                    }
+                                }
+                            }
                             .pointerInput(state.duration) {
                                 detectTapGestures { offset ->
                                     if (size.width > 0 && state.duration > 0) {

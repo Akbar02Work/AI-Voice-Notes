@@ -1,0 +1,24 @@
+<resources>
+    <plurals name="details_trash_empty_count">
+        <item quantity="one">Permanently delete %1$d note and its recording?</item>
+        <item quantity="other">Permanently delete %1$d notes and their recordings?</item>
+    </plurals>
+    <string name="details_audio_missing">Audio file is unavailable. Your saved text remains accessible.</string>
+    <string name="details_summary_local">Created on this device. Check the summary against the transcript.</string>
+    <string name="details_summary_cloud">Processed in the cloud. Check the summary against the transcript.</string>
+    <string name="details_summary_unknown">Check the summary against the transcript.</string>
+    <string name="details_report_result">Report this result</string>
+    <string name="details_draft_body">Your recording is saved. Start processing when you are ready.</string>
+    <string name="details_expired">The previous cloud result has expired. Start a new processing request to try again.</string>
+    <string name="details_no_speech">No speech was detected in this recording.</string>
+    <string name="details_setup_transcription">Set up transcription</string>
+    <string name="details_contact_support">Contact support</string>
+    <string name="details_no_email_app">No email app found. Write to %1$s.</string>
+    <string name="details_custom_color_description">Custom color, %1$s</string>
+    <string name="details_summary_unavailable">No summary is available for this note.</string>
+    <string name="details_audio_only">You can transcribe the audio later.</string>
+    <string name="details_offline">No connection. Reconnect and try again.</string>
+    <string name="details_cloud_pending">Processing is still in progress. Try again later.</string>
+    <string name="license_link_error">No app is available to open this link.</string>
+    <string name="no_text_to_share">The selected notes have no text to share yet.</string>
+</resources>

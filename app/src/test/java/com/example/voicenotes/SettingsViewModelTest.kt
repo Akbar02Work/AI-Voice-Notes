@@ -3,6 +3,7 @@ package com.example.voicenotes
 import androidx.lifecycle.ViewModelStore
 import com.example.voicenotes.ai.InferenceMode
 import com.example.voicenotes.ai.LocalModelManager
+import com.example.voicenotes.ai.LocalModelCatalog
 import com.example.voicenotes.ai.LocalModelUnavailableException
 import com.example.voicenotes.data.UserPreferences
 import com.example.voicenotes.data.UserPreferencesRepository
@@ -37,9 +38,9 @@ class SettingsViewModelTest {
             val modelManager = mockk<LocalModelManager>(relaxed = true) {
                 every { modelStates } returns flowOf(emptyList())
                 every { installedModel("missing") } throws LocalModelUnavailableException("missing")
-                every { installedModel("ru_fast") } returns mockk(relaxed = true)
+                every { installedModel("ru_fast") } returns mockk { every { profile } returns LocalModelCatalog.findProfile("ru_fast")!! }
             }
-            val viewModel = SettingsViewModel(preferences, modelManager)
+            val viewModel = SettingsViewModel(preferences, modelManager, StandardTestDispatcher(testScheduler))
             store.put("settings", viewModel)
 
             // Guard: uninstalled model must not activate local mode or complete onboarding
@@ -47,6 +48,7 @@ class SettingsViewModelTest {
             viewModel.completeLocalSetup("missing")
             runCurrent()
             assertFalse(viewModel.isSaving.value)
+            coVerify(exactly = 0) { preferences.selectLocalModel(any(), any()) }
             coVerify(exactly = 0) { preferences.setInferenceMode(InferenceMode.LOCAL) }
             coVerify(exactly = 0) { preferences.setOnboardingCompleted(true) }
 
@@ -54,7 +56,7 @@ class SettingsViewModelTest {
             val gate1 = CompletableDeferred<Unit>()
             val gate2 = CompletableDeferred<Unit>()
             coEvery { preferences.setOnboardingCompleted(true) } coAnswers { gate1.await() }
-            coEvery { preferences.setSelectedLocalModelId("ru_fast") } coAnswers { gate2.await() }
+            coEvery { preferences.selectLocalModel("ru_fast", true) } coAnswers { gate2.await() }
 
             viewModel.completeOnboardingAsLocal()
             viewModel.completeLocalSetup("ru_fast")

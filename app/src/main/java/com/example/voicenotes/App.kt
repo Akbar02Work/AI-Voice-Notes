@@ -2,7 +2,8 @@ package com.example.voicenotes
 
 import android.app.Application
 import android.util.Log
-import com.example.voicenotes.billing.BillingRepository
+import com.example.voicenotes.data.WorkManagerNoteProcessingScheduler
+import com.example.voicenotes.util.RecordingStorage
 import com.example.voicenotes.data.NoteRepository
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
@@ -21,29 +22,20 @@ import kotlinx.coroutines.launch
 class App : Application() {
     // Lazy: the repository graph (AI services, model manager, OkHttp) is built on IO, not in onCreate.
     @Inject lateinit var notes: Lazy<NoteRepository>
-    @Inject lateinit var billing: Lazy<BillingRepository>
+    @Inject lateinit var scheduler: Lazy<WorkManagerNoteProcessingScheduler>
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        val startedAt = System.currentTimeMillis()
         applicationScope.launch {
             try {
-                notes.get().recoverInterruptedProcessingNotes()
+                notes.get().recoverRecordings(RecordingStorage.directory(this@App), startedAt)
+                    .forEach { scheduler.get().schedule(it) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                Log.e("AI Voice Notes", "Failed to recover interrupted notes", error)
-            }
-        }
-        applicationScope.launch {
-            try {
-                // Reconnects Cloud Premium after a reinstall and finishes any purchase
-                // the server could not verify last time.
-                billing.get().syncPurchases()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.e("AI Voice Notes", "Failed to sync Google Play purchases", error)
+                Log.e("AI Voice Notes", "Failed to recover interrupted notes")
             }
         }
     }

@@ -1,35 +1,27 @@
 package com.example.voicenotes.data
 
+import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.ai.AiSummary
-import com.example.voicenotes.ai.CloudAiService
+import com.example.voicenotes.ai.CloudAiGateway
 import com.example.voicenotes.ai.InferenceMode
-import com.example.voicenotes.ai.LocalAiService
-import com.example.voicenotes.ai.LocalInferenceException
+import com.example.voicenotes.ai.LocalAiGateway
 import com.example.voicenotes.network.CloudProcessResult
-import com.example.voicenotes.network.CloudProcessingException
 import com.example.voicenotes.network.CloudQuotaSnapshot
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.slot
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -38,342 +30,394 @@ import org.junit.rules.TemporaryFolder
 class NoteRepositoryLocalTest {
     @get:Rule val recordings = TemporaryFolder()
 
-    @Test
-    fun `two-stage local processing persists rawText before releasing ASR and falls back safely if LLM fails`() = runTest {
-        val dao = mockNoteDaoWithRecovery()
-        val localService = mockk<LocalAiService>()
-        val preferences = mockk<UserPreferencesRepository>()
-        val inserted = slot<NoteEntity>()
-        val updates = mutableListOf<NoteProcessingFields>()
-        val audio = recordings.newFile("twostage.m4a").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-
-        val seenStages = mutableListOf<ProcessingStage?>()
-        coEvery { dao.insertNote(capture(inserted)) } returns 77L
-        coEvery { dao.getNoteById(77L) } answers { inserted.captured.copy(id = 77L) }
-        coEvery { dao.updateProcessingFields(capture(updates)) } returns Unit
-        coEvery { preferences.getPreferences() } returns UserPreferences(
-            inferenceMode = InferenceMode.LOCAL,
-            selectedLocalModelId = "ru_fast"
-        )
-        coEvery { localService.transcribe(any(), "ru_fast") } answers {
-            seenStages += NoteProcessingProgress.stages.value[77L]
-            "Сохранить транскрипт до саммари"
-        }
-        coEvery { localService.releaseTranscriber() } returns Unit
-        coEvery { localService.summarizeWithLlm("Сохранить транскрипт до саммари", "ru_fast") } answers {
-            seenStages += NoteProcessingProgress.stages.value[77L]
-            throw RuntimeException("LLM OOM")
-        }
-        every { localService.summarize("Сохранить транскрипт до саммари") } returns AiSummary(
-            title = "Транскрипт сохранён",
-            summary = "Сохранить транскрипт до саммари"
-        )
-
-        val repository = NoteRepository(dao, localService, userPreferences = preferences)
-        repository.processVoiceNote(audio)
-
-        coVerifyOrder {
-            localService.transcribe(any(), "ru_fast")
-            dao.updateProcessingFields(match { it.status == NoteStatus.PROCESSING && it.rawText == "Сохранить транскрипт до саммари" })
-            localService.releaseTranscriber()
-            localService.summarizeWithLlm("Сохранить транскрипт до саммари", "ru_fast")
-            localService.summarize("Сохранить транскрипт до саммари")
-            dao.updateProcessingFields(match { it.status == NoteStatus.SYNCED && it.title == "Транскрипт сохранён" })
-        }
-        assertEquals(2, updates.size)
-        assertEquals(listOf(ProcessingStage.TRANSCRIBING, ProcessingStage.SUMMARIZING), seenStages)
-        assertFalse(77L in NoteProcessingProgress.stages.value)
-    }
-
-    @Test
-    fun `cloud mode routes processVoiceNote to CloudAiService with idempotency key and stores synced note`() = runTest {
-        val dao = mockNoteDaoWithRecovery()
-        val localService = mockk<LocalAiService>()
-        val cloudService = mockk<CloudAiService>()
-        val preferences = mockk<UserPreferencesRepository>()
-        val inserted = slot<NoteEntity>()
-        val updated = slot<NoteProcessingFields>()
-        val idemKeySlot = slot<String>()
-        val audio = recordings.newFile("cloud.m4a").apply { writeBytes(byteArrayOf(7, 8, 9)) }
-        val quota = CloudQuotaSnapshot(
-            entitlementId = "ent-1",
-            paymentProvider = "google_play",
-            tier = "standard",
-            billingPeriod = "monthly",
-            status = "active",
-            isTrial = false,
-            periodEndIso = "2026-07-01T00:00:00Z",
-            monthlyLimitSec = 24_000,
-            monthlyUsedSec = 100,
-            monthlyRemainingSec = 23_900,
-            extraBalanceSec = 0,
-            totalRemainingSec = 23_900
-        )
-
-        coEvery { dao.insertNote(capture(inserted)) } returns 91L
-        coEvery { dao.getNoteById(91L) } answers { inserted.captured.copy(id = 91L) }
-        coEvery { dao.updateCloudOperationKey(91L, any()) } returns Unit
-        coEvery { dao.updateProcessingFields(capture(updated)) } returns Unit
-        coEvery { preferences.getPreferences() } returns UserPreferences(
-            inferenceMode = InferenceMode.CLOUD,
-            cloudQuota = quota
-        )
-        every { cloudService.isConfigured } returns true
-        coEvery { cloudService.processNote(audio, capture(idemKeySlot), any()) } returns CloudProcessResult(
-            rawText = "Cloud transcript",
-            title = "Cloud Title",
-            summary = "Cloud summary text",
-            durationSec = 15,
-            quota = quota
-        )
-
-        val repository = NoteRepository(dao, localService, cloudService, preferences)
-        repository.processVoiceNote(audio)
-
-        assertTrue("Idempotency key must be populated", idemKeySlot.captured.startsWith("note-91-"))
-        coVerify(exactly = 1) { cloudService.processNote(audio, any(), any()) }
-        coVerify(exactly = 0) { localService.transcribe(any(), any()) }
-        assertEquals(NoteStatus.SYNCED, updated.captured.status)
-        assertEquals("Cloud Title", updated.captured.title)
-        assertEquals("Cloud transcript", updated.captured.rawText)
-        assertEquals("Cloud summary text", updated.captured.summary)
-    }
-
-    @Test
-    fun `retryNoteLocally processes note on device even when global mode is CLOUD without changing global mode`() = runTest {
-        val dao = mockNoteDaoWithRecovery()
-        val localService = mockk<LocalAiService>()
-        val cloudService = mockk<CloudAiService>()
-        val preferences = mockk<UserPreferencesRepository>(relaxed = true)
-        val updates = mutableListOf<NoteProcessingFields>()
-        val audio = recordings.newFile("fallback.m4a").apply { writeBytes(byteArrayOf(3, 2, 1)) }
-        val existing = NoteEntity(
-            id = 55L,
-            title = "Failed note",
-            rawText = "",
-            summary = "Cloud quota exceeded",
-            audioPath = audio.absolutePath,
-            status = NoteStatus.FAILED
-        )
-
-        coEvery { dao.getNoteById(55L) } returns existing
-        coEvery { dao.updateProcessingFields(capture(updates)) } returns Unit
-        coEvery { preferences.getPreferences() } returns UserPreferences(
-            inferenceMode = InferenceMode.CLOUD,
-            selectedLocalModelId = "ru_fast"
-        )
-        coEvery { localService.transcribe(any(), "ru_fast") } returns "Локальный текст"
-        coEvery { localService.releaseTranscriber() } returns Unit
-        coEvery { localService.summarizeWithLlm("Локальный текст", "ru_fast") } returns AiSummary(
-            title = "Локальный заголовок",
-            summary = "Локальное саммари"
-        )
-
-        val repository = NoteRepository(dao, localService, cloudService, preferences)
-        repository.retryNoteLocally(55L)
-
-        coVerify(exactly = 1) { localService.transcribe(any(), "ru_fast") }
-        coVerify(exactly = 0) { cloudService.processNote(any(), any(), any()) }
-        coVerify(exactly = 0) { preferences.setInferenceMode(any()) }
-        assertEquals(NoteStatus.SYNCED, updates.last().status)
-        assertEquals("Локальный заголовок", updates.last().title)
-    }
-
-    @Test
-    fun `retry keeps manual title and keeps previous content until success`() = runTest {
-        val audio = recordings.newFile().apply { writeText("audio") }
-        val dao = mockNoteDaoWithRecovery()
-        val local = mockk<LocalAiService>()
-        val preferences = mockk<UserPreferencesRepository>()
-        val repository = NoteRepository(dao, local, userPreferences = preferences)
-        var stored = NoteEntity(
-            id = 1, title = "My title", rawText = "Previous text", summary = "Previous summary",
-            audioPath = audio.absolutePath
-        )
-        coEvery { dao.getNoteById(1) } answers { stored }
-        coEvery { dao.updateProcessingFields(any()) } answers { stored = firstArg<NoteProcessingFields>().applyTo(stored) }
-        coEvery { preferences.getPreferences() } returns UserPreferences()
-        coEvery { local.transcribe(any(), null) } throws SocketTimeoutException("timed out")
-
-        assertTrue(runCatching { repository.retryNote(1) }.exceptionOrNull() is SocketTimeoutException)
-        assertEquals(NoteStatus.DRAFT, stored.status)
-        assertEquals("My title", stored.title)
-        assertEquals("Previous text", stored.rawText)
-        assertEquals("Previous summary", stored.summary)
-
-        coEvery { local.transcribe(any(), null) } returns "New transcript"
-        coEvery { local.releaseTranscriber() } returns Unit
-        coEvery { local.summarizeWithLlm("New transcript", null) } returns AiSummary("Generated title", "New summary")
-        repository.retryNote(1)
-
-        assertEquals(NoteStatus.SYNCED, stored.status)
-        assertEquals("My title", stored.title)
-        assertEquals("New summary", stored.summary)
-    }
-
-    @Test
-    fun `cloud timeout reuses persisted operation key and resync or refund starts a new one`() = runTest {
-        val audio = recordings.newFile().apply { writeText("audio") }
-        val dao = mockNoteDaoWithRecovery()
-        val cloud = mockk<CloudAiService>()
-        val preferences = mockk<UserPreferencesRepository>()
-        val keys = mutableListOf<String>()
-        var stored = NoteEntity(1, "My title", "", "", audio.absolutePath, NoteStatus.DRAFT)
-        coEvery { dao.getNoteById(1) } answers { stored }
-        coEvery { dao.updateProcessingFields(any()) } answers { stored = firstArg<NoteProcessingFields>().applyTo(stored) }
-        coEvery { dao.updateCloudOperationKey(1, any()) } answers { stored = stored.copy(cloudOperationKey = secondArg()) }
-        coEvery { preferences.getPreferences() } returns UserPreferences(inferenceMode = InferenceMode.CLOUD)
-        every { cloud.isConfigured } returns true
-        coEvery { cloud.processNote(audio, capture(keys), any()) } coAnswers {
-            when (keys.size) {
-                1 -> throw SocketTimeoutException("timed out")
-                3 -> throw CloudProcessingException(refunded = true)
-                else -> CloudProcessResult("Transcript", "Title", "Summary", 1, mockk())
-            }
-        }
-
-        val firstRepository = NoteRepository(dao, mockk(), cloud, preferences)
-        assertTrue(runCatching { firstRepository.retryNote(1) }.exceptionOrNull() is SocketTimeoutException)
-        val retriedRepository = NoteRepository(dao, mockk(), cloud, preferences)
-        retriedRepository.retryNote(1)
-        assertEquals(keys[0], keys[1])
-
-        assertTrue(runCatching { retriedRepository.retryNote(1) }.exceptionOrNull() is CloudProcessingException)
-        assertNotEquals(keys[1], keys[2])
-        retriedRepository.retryNote(1)
-        assertNotEquals(keys[2], keys[3])
-        assertEquals(NoteStatus.SYNCED, stored.status)
-    }
-
-    @Test
-    fun `cancellation exits processing state and concurrent retries deduplicate`() = runTest {
-        val audio = recordings.newFile("concurrent.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val dao = mockNoteDaoWithRecovery()
-        val localService = mockk<LocalAiService>()
-        val prefs = mockk<UserPreferencesRepository>()
-        val store = ConcurrentHashMap<Long, NoteEntity>()
-
-        coEvery { dao.insertNote(any()) } answers { firstArg<NoteEntity>().copy(id = 1L).also { store[1L] = it }; 1L }
-        coEvery { dao.getNoteById(any()) } answers { store[firstArg()] }
-        coEvery { dao.updateProcessingFields(any()) } answers {
-            val fields = firstArg<NoteProcessingFields>()
-            store[fields.id] = fields.applyTo(store.getValue(fields.id))
-        }
-        coEvery { prefs.getPreferences() } returns UserPreferences(inferenceMode = InferenceMode.LOCAL, selectedLocalModelId = "ru_fast")
-        coEvery { localService.releaseTranscriber() } returns Unit
-
-        val repo = NoteRepository(dao, localService, userPreferences = prefs)
-
-        // 1. Cancellation during processing transitions note out of PROCESSING via NonCancellable
-        val neverCompletes = CompletableDeferred<String>()
-        coEvery { localService.transcribe(any(), any()) } coAnswers { neverCompletes.await() }
-        val cancelJob = launch { repo.processVoiceNote(audio) }
-        runCurrent()
-        assertEquals(NoteStatus.PROCESSING, store[1L]!!.status)
-        cancelJob.cancelAndJoin()
-        assertEquals(NoteStatus.DRAFT, store[1L]!!.status)
-
-        // 2. Concurrent retryNote(id) deduplicates via single-flight inFlightNotes
-        val gate = CompletableDeferred<Unit>()
-        val calls = AtomicInteger(0)
-        store[4L] = NoteEntity(id = 4L, title = "Draft note", rawText = "", summary = "", audioPath = audio.absolutePath, status = NoteStatus.DRAFT)
-        coEvery { localService.transcribe(any(), any()) } coAnswers { calls.incrementAndGet(); gate.await(); "transcribed" }
-        coEvery { localService.summarizeWithLlm(any(), any()) } returns AiSummary("Done", "Summary")
-
-        val j1 = launch { repo.retryNote(4L) }
-        val j2 = launch { repo.retryNote(4L) }
-        advanceUntilIdle()
-        gate.complete(Unit)
-        joinAll(j1, j2)
-        assertEquals("Concurrent retryNote for same ID must execute transcribe once", 1, calls.get())
-        assertEquals(NoteStatus.SYNCED, store[4L]!!.status)
-    }
-
-    @Test
-    fun `missing or empty audio and error transitions update placeholder titles and truncate error detail`() = runTest {
-        val audio = recordings.newFile("valid.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val emptyFile = recordings.newFile("empty.m4a")
-        val missingFile = recordings.newFile("missing.m4a").also { check(it.delete()) }
-        val dao = mockNoteDaoWithRecovery()
-        val localService = mockk<LocalAiService>()
-        val prefs = mockk<UserPreferencesRepository>()
-        val store = ConcurrentHashMap<Long, NoteEntity>()
-
-        coEvery { dao.getNoteById(any()) } answers { store[firstArg()] }
-        coEvery { dao.updateProcessingFields(any()) } answers {
-            val fields = firstArg<NoteProcessingFields>()
-            store[fields.id] = fields.applyTo(store.getValue(fields.id))
-        }
-        coEvery { prefs.getPreferences() } returns UserPreferences(inferenceMode = InferenceMode.LOCAL, selectedLocalModelId = "ru_fast")
-        coEvery { localService.releaseTranscriber() } returns Unit
-
-        val repo = NoteRepository(dao, localService, userPreferences = prefs)
-
-        // Placeholder titles flip between Draft note and Failed note; long error detail truncates to 180 chars
-        val longError = "Inference failed: " + "x".repeat(300)
-        store[1L] = NoteEntity(id = 1L, title = "Draft note", rawText = "", summary = "stale", audioPath = audio.absolutePath, status = NoteStatus.DRAFT)
-        coEvery { localService.transcribe(any(), any()) } throws LocalInferenceException(longError)
-        runCatching { repo.retryNote(1L) }
-        assertEquals(NoteStatus.FAILED, store[1L]!!.status)
-        assertEquals("Failed note", store[1L]!!.title)
-        assertEquals("", store[1L]!!.summary)
-        assertEquals(180, store[1L]!!.processingError?.length)
-
-        coEvery { localService.transcribe(any(), any()) } throws IOException("Transient IO")
-        runCatching { repo.retryNote(1L) }
-        assertEquals(NoteStatus.DRAFT, store[1L]!!.status)
-        assertEquals("Draft note", store[1L]!!.title)
-
-        // 0-byte audio on retry marks FAILED without calling transcribe
-        store[2L] = NoteEntity(id = 2L, title = "Keep Me", rawText = "", summary = "", audioPath = emptyFile.absolutePath, status = NoteStatus.DRAFT)
-        val emptyErr = runCatching { repo.retryNote(2L) }.exceptionOrNull()
-        assertTrue(emptyErr is IOException)
-        assertEquals(NoteStatus.FAILED, store[2L]!!.status)
-        assertEquals("Keep Me", store[2L]!!.title)
-        assertEquals("Audio file is empty", store[2L]!!.processingError)
-
-        // Missing audio on retry marks FAILED and reports missing path
-        store[3L] = NoteEntity(id = 3L, title = "Processing...", rawText = "saved", summary = "old", audioPath = missingFile.absolutePath, status = NoteStatus.DRAFT)
-        val missingErr = runCatching { repo.retryNote(3L) }.exceptionOrNull()
-        assertTrue(missingErr is IOException)
-        assertEquals(NoteStatus.FAILED, store[3L]!!.status)
-        assertEquals("Failed note", store[3L]!!.title)
-        assertEquals("Audio file missing", store[3L]!!.processingError)
-    }
-
-    @Test
-    fun `moveToTrash preserves audio file while permanent delete and emptyTrash remove files from disk`() = runTest {
-        val file1 = recordings.newFile("trash_1.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val file2 = recordings.newFile("trash_2.m4a").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-        val entity1 = NoteEntity(id = 1L, title = "One", rawText = "", summary = "", audioPath = file1.absolutePath, isPinned = true)
-        val entity2 = NoteEntity(id = 2L, title = "Two", rawText = "", summary = "", audioPath = file2.absolutePath, deletedAt = 123L)
+    private class Fixture {
+        val notes = linkedMapOf<Long, NoteEntity>()
         val dao = mockk<NoteDao>(relaxed = true)
-        coEvery { dao.getNoteById(1L) } returns entity1
-        coEvery { dao.getTrashedNotesSnapshot() } returns listOf(entity2)
-        val repo = NoteRepository(dao, mockk<LocalAiService>(relaxed = true), userPreferences = mockk(relaxed = true))
+        val local = mockk<LocalAiGateway>(relaxed = true)
+        val cloud = mockk<CloudAiGateway>(relaxed = true)
+        val preferences = mockk<UserPreferencesRepository>()
+        var prefs = UserPreferences(selectedLocalModelId = "ru_fast")
+        private var nextId = 1L
+        val repo = NoteRepository(dao, local, cloud, preferences)
 
-        repo.moveToTrash(1L, 500L)
-        assertTrue("moveToTrash must not delete audio file", file1.exists())
-        coVerify(exactly = 1) { dao.moveToTrash(1L, 500L) }
+        init {
+            coEvery { preferences.getPreferences() } answers { prefs }
+            coEvery { dao.insertNote(any()) } answers {
+                val id = nextId++
+                notes[id] = firstArg<NoteEntity>().copy(id = id)
+                id
+            }
+            coEvery { dao.getNoteById(any()) } answers { notes[firstArg()] }
+            coEvery { dao.updateNote(any()) } answers {
+                val note = firstArg<NoteEntity>()
+                notes[note.id] = note
+            }
+            coEvery { dao.updateNoteTitle(any(), any()) } answers {
+                val id = firstArg<Long>()
+                notes[id] = notes.getValue(id).copy(title = secondArg())
+            }
+            coEvery { dao.trash(any(), any()) } answers {
+                val time = secondArg<Long>()
+                firstArg<List<Long>>().forEach { id ->
+                    val note = notes.getValue(id)
+                    notes[id] = note.copy(deletedAt = time, requestId = null, requestedMode = null,
+                        requestedModelId = null, cloudConsentId = null,
+                        status = if (note.status == NoteStatus.PROCESSING) NoteStatus.DRAFT else note.status)
+                }
+            }
+            coEvery { dao.knownAudioPaths() } answers { notes.values.map { it.audioPath } }
+            coEvery { dao.pendingRequests() } answers {
+                notes.values.filter { it.deletedAt == null && it.status == NoteStatus.PROCESSING && it.requestId != null }
+            }
+            coEvery { dao.getTrashedNotesSnapshot() } answers { notes.values.filter { it.deletedAt != null } }
+            coEvery { dao.deleteNote(any()) } answers { notes.remove(firstArg()); Unit }
+            coEvery { local.transcribe(any(), any()) } returns "Source transcript"
+            coEvery { local.summarizeWithLlm(any(), any()) } returns AiSummary("Generated title", "Summary")
+            every { local.summarize(any()) } returns AiSummary("Extractive title", "Extractive summary")
+            every { cloud.isConfigured } returns true
+        }
 
-        repo.deleteNotePermanently(1L)
-        assertFalse("deleteNotePermanently must delete audio file", file1.exists())
-        coVerify(exactly = 1) { dao.deleteNote(1L) }
-
-        repo.emptyTrash()
-        assertFalse("emptyTrash must delete trashed audio files", file2.exists())
-        coVerify(exactly = 1) { dao.deleteAllTrashedNotes() }
+        suspend fun pending(file: File): NoteEntity {
+            val id = repo.createPendingNote(file, 4_000L, prefs.cloudConsentId)
+            return notes.getValue(id)
+        }
+        suspend fun run(note: NoteEntity) = repo.runPending(note.id, checkNotNull(note.requestId))
     }
-}
 
-internal fun NoteProcessingFields.applyTo(note: NoteEntity): NoteEntity = note.copy(
-    title = title,
-    rawText = rawText,
-    summary = summary,
-    status = status,
-    processingError = processingError
-)
+    private fun audio(name: String = "audio_test.m4a") = recordings.newFile(name).apply { writeText("audio") }
 
-internal fun mockNoteDaoWithRecovery(): NoteDao = mockk<NoteDao>().also { dao ->
-    coEvery { dao.recoverInterruptedProcessingNotes(any(), any(), any(), any(), any()) } returns Unit
+    @Test
+    fun cloudEnabledAfterRecordingStartedDoesNotUploadExistingAudio() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        for ((index, oldConsent) in listOf(null, "old-consent").withIndex()) {
+            val id = f.repo.createPendingNote(audio("audio_$index.m4a"), 4_000, oldConsent)
+            val saved = f.notes.getValue(id)
+            assertEquals(NoteStatus.DRAFT, saved.status)
+            assertNull(saved.requestId)
+            assertNull(saved.cloudConsentId)
+        }
+    }
+
+    @Test
+    fun unreadableSettingsStillSaveAnAudioOnlyDraft() = runTest {
+        val f = Fixture()
+        coEvery { f.preferences.getPreferences() } throws java.io.IOException()
+        val saved = f.pending(audio())
+        assertEquals(NoteStatus.DRAFT, saved.status)
+        assertNull(saved.requestId)
+        assertTrue(File(saved.audioPath).isFile)
+    }
+
+    @Test
+    fun rejectedEnqueueBecomesRetryableWithoutOverwritingLaterWork() = runTest {
+        val f = Fixture()
+        val note = f.pending(audio())
+        f.repo.schedulingFailed(note)
+        assertEquals(NoteStatus.DRAFT, f.notes.getValue(note.id).status)
+        val next = checkNotNull(f.repo.prepareRetry(note.id, true))
+        f.repo.schedulingFailed(note)
+        assertEquals(next.requestId, f.notes.getValue(note.id).requestId)
+        f.run(next)
+        f.repo.schedulingFailed(next)
+        assertEquals(NoteStatus.SYNCED, f.notes.getValue(note.id).status)
+    }
+
+    @Test
+    fun unsuccessfulLocalFallbackPreservesOriginalCloudOperation() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        coEvery { f.cloud.processNote(any(), any(), any(), any()) } throws SocketTimeoutException()
+        val first = f.pending(audio())
+        runCatching { f.run(first) }
+        val fallback = checkNotNull(f.repo.prepareRetry(first.id, true))
+        coEvery { f.local.transcribe(any(), any()) } throws IllegalStateException()
+        runCatching { f.run(fallback) }
+        val retry = checkNotNull(f.repo.prepareRetry(first.id, false))
+        assertNotNull(first.cloudOperationKey)
+        assertEquals(first.cloudOperationKey, retry.cloudOperationKey)
+    }
+
+    @Test
+    fun noModelCreatesAnAudioOnlyDraftWithoutQueuingWork() = runTest {
+        val f = Fixture()
+        f.prefs = UserPreferences()
+        val note = f.pending(audio())
+        assertEquals(NoteStatus.DRAFT, note.status)
+        assertEquals("AUDIO_ONLY", note.processingErrorCode)
+        assertTrue(note.requestId == null)
+    }
+
+    @Test
+    fun overLimitRecordingIsKeptWithoutUploadAndCanBeRetriedLocally() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs().copy(selectedLocalModelId = "ru_fast")
+        val id = f.repo.createPendingNote(audio(), durationMs = 1_800_001L, consentAtStart = f.prefs.cloudConsentId)
+        assertEquals("CLOUD_LIMIT", f.notes.getValue(id).processingErrorCode)
+        assertTrue(f.repo.prepareRetry(id, false) == null)
+        f.run(checkNotNull(f.repo.prepareRetry(id, true)))
+        assertEquals("LOCAL", f.notes.getValue(id).processingMode)
+        coVerify(exactly = 0) { f.cloud.processNote(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun missingCloudSummaryDoesNotAttachOldSummaryToNewTranscript() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        val note = f.pending(audio())
+        f.run(note)
+        f.prefs = cloudPrefs()
+        coEvery { f.cloud.processNote(any(), any(), any(), any()) } returns
+            CloudProcessResult("Different transcript", "Cloud title", "", 15, quota())
+        val retry = checkNotNull(f.repo.prepareRetry(note.id, false))
+        assertTrue(runCatching { f.run(retry) }.isFailure)
+        val saved = f.notes.getValue(note.id)
+        assertEquals("Source transcript", saved.rawText)
+        assertEquals("Summary", saved.summary)
+        assertEquals("LOCAL", saved.processingMode)
+    }
+
+    @Test
+    fun `local processing saves transcript before releasing ASR and falls back when LLM fails`() = runTest {
+        val f = Fixture()
+        val note = f.pending(audio())
+        coEvery { f.local.releaseTranscriber() } coAnswers {
+            assertEquals("Source transcript", f.notes.getValue(note.id).rawText)
+        }
+        coEvery { f.local.summarizeWithLlm(any(), any()) } throws IllegalStateException("model failed")
+        f.run(note)
+        val result = f.notes.getValue(note.id)
+        assertEquals(NoteStatus.SYNCED, result.status)
+        assertEquals("LOCAL", result.processingMode)
+        assertEquals("Extractive summary", result.summary)
+        coVerify(exactly = 1) { f.local.transcribe(any(), "ru_fast") }
+        coVerify(exactly = 1) { f.local.releaseTranscriber() }
+    }
+
+    @Test
+    fun `captured local mode and model remain fixed when preferences change before work`() = runTest {
+        val f = Fixture()
+        val note = f.pending(audio())
+        f.prefs = cloudPrefs().copy(selectedLocalModelId = "another_model")
+        f.run(note)
+        coVerify(exactly = 1) { f.local.transcribe(any(), "ru_fast") }
+        coVerify(exactly = 0) { f.cloud.processNote(any(), any(), any(), any()) }
+        assertEquals("LOCAL", f.notes.getValue(note.id).processingMode)
+    }
+
+    @Test
+    fun `trashed note cancels active inference and stale completion cannot replace preserved text`() = runTest {
+        val f = Fixture()
+        val gate = CompletableDeferred<String>()
+        val note = f.pending(audio())
+        f.notes[note.id] = note.copy(title = "My title", rawText = "Saved text", summary = "Saved summary")
+        coEvery { f.local.transcribe(any(), any()) } coAnswers { gate.await() }
+        val job = launch { f.run(note) }
+        runCurrent()
+        f.repo.moveToTrash(note.id)
+        job.join()
+        val result = f.notes.getValue(note.id)
+        assertNotNull(result.deletedAt)
+        assertEquals("My title", result.title)
+        assertEquals("Saved text", result.rawText)
+        assertEquals("Saved summary", result.summary)
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun `stale worker exits and concurrent worker for same request is deduplicated`() = runTest {
+        val f = Fixture()
+        val note = f.pending(audio())
+        f.repo.runPending(note.id, "stale-request")
+        coVerify(exactly = 0) { f.local.transcribe(any(), any()) }
+        val gate = CompletableDeferred<String>()
+        coEvery { f.local.transcribe(any(), any()) } coAnswers { gate.await() }
+        val first = launch { f.run(note) }
+        runCurrent()
+        val second = launch { f.run(note) }
+        runCurrent()
+        gate.complete("Source transcript")
+        first.join(); second.join()
+        coVerify(exactly = 1) { f.local.transcribe(any(), any()) }
+        assertEquals(NoteStatus.SYNCED, f.notes.getValue(note.id).status)
+    }
+
+    @Test
+    fun `manual title edit during inference survives and cancellation keeps prior text`() = runTest {
+        val f = Fixture()
+        val gate = CompletableDeferred<String>()
+        val note = f.pending(audio())
+        coEvery { f.local.transcribe(any(), any()) } coAnswers { gate.await() }
+        val job = launch { f.run(note) }
+        runCurrent()
+        f.repo.updateNoteTitle(note.id, "Edited by me")
+        gate.complete("New transcript")
+        job.join()
+        assertEquals("Edited by me", f.notes.getValue(note.id).title)
+
+        val retry = checkNotNull(f.repo.prepareRetry(note.id, forceLocal = true))
+        val secondGate = CompletableDeferred<String>()
+        coEvery { f.local.transcribe(any(), any()) } coAnswers { secondGate.await() }
+        val cancelled = launch { f.run(retry) }
+        runCurrent()
+        cancelled.cancelAndJoin()
+        assertEquals(NoteStatus.DRAFT, f.notes.getValue(note.id).status)
+        assertEquals("New transcript", f.notes.getValue(note.id).rawText)
+        assertEquals("Edited by me", f.notes.getValue(note.id).title)
+    }
+
+    @Test
+    fun `missing audio is recorded as failure without starting inference`() = runTest {
+        val f = Fixture()
+        val file = audio().also { it.delete() }
+        val note = f.pending(file)
+        f.run(note)
+        assertEquals(NoteStatus.FAILED, f.notes.getValue(note.id).status)
+        assertEquals("MISSING_AUDIO", f.notes.getValue(note.id).processingErrorCode)
+        coVerify(exactly = 0) { f.local.transcribe(any(), any()) }
+    }
+
+    @Test
+    fun `startup recovery registers unknown old files once and leaves existing files and new files alone`() = runTest {
+        val f = Fixture()
+        val known = audio("audio_known.m4a")
+        val orphan = audio("audio_orphan.m4a")
+        val recent = audio("audio_recent.m4a")
+        val existing = f.repo.saveAudioOnly(known)
+        val cutoff = System.currentTimeMillis() - 10_000
+        assertTrue(orphan.setLastModified(cutoff - 10_000))
+        assertTrue(recent.setLastModified(cutoff + 1_000))
+        f.repo.recoverRecordings(recordings.root, cutoff)
+        f.repo.recoverRecordings(recordings.root, cutoff)
+        assertEquals(2, f.notes.size)
+        assertEquals(known.absolutePath, f.notes.getValue(existing).audioPath)
+        assertEquals(1, f.notes.values.count { it.audioPath == orphan.absolutePath })
+        assertTrue(f.notes.values.none { it.audioPath == recent.absolutePath })
+    }
+
+    @Test
+    fun `deletion failure leaves trashed row available for retry`() = runTest {
+        val f = Fixture()
+        val directory = recordings.newFolder("not_an_audio_file")
+        val id = f.repo.saveAudioOnly(directory)
+        f.repo.moveToTrash(id)
+        val error = runCatching { f.repo.deleteNotePermanently(id) }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertNotNull(f.notes[id])
+        assertNotNull(f.notes[id]?.deletedAt)
+        coVerify(exactly = 0) { f.dao.deleteNote(id) }
+    }
+
+    @Test
+    fun `permanent deletion removes only trashed audio and rows`() = runTest {
+        val f = Fixture()
+        val file = audio()
+        val id = f.repo.saveAudioOnly(file)
+        f.repo.deleteNotePermanently(id)
+        assertTrue(file.exists())
+        assertNotNull(f.notes[id])
+        f.repo.moveToTrash(id)
+        f.repo.deleteNotePermanently(id)
+        assertFalse(file.exists())
+        assertNull(f.notes[id])
+    }
+
+    @Test
+    fun `retry can explicitly choose local mode despite cloud preference`() = runTest {
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        val id = f.repo.saveAudioOnly(audio())
+        val pending = checkNotNull(f.repo.prepareRetry(id, forceLocal = true))
+        assertEquals("LOCAL", pending.requestedMode)
+        f.run(pending)
+        assertEquals("LOCAL", f.notes.getValue(id).processingMode)
+        coVerify(exactly = 1) { f.local.transcribe(any(), "ru_fast") }
+        coVerify(exactly = 0) { f.cloud.processNote(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `authorized cloud processing saves server result after upload guard`() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        var guarded = false
+        coEvery { f.cloud.processNote(any(), any(), any(), any()) } coAnswers {
+            arg<suspend () -> Unit>(3).invoke()
+            guarded = true
+            CloudProcessResult("Cloud transcript", "Cloud title", "Cloud summary", 15, quota())
+        }
+        val note = f.pending(audio())
+        f.run(note)
+        assertTrue(guarded)
+        val result = f.notes.getValue(note.id)
+        assertEquals(NoteStatus.SYNCED, result.status)
+        assertEquals("CLOUD", result.processingMode)
+        assertEquals("Cloud transcript", result.rawText)
+        assertEquals("Cloud summary", result.summary)
+        coVerify(exactly = 0) { f.local.transcribe(any(), any()) }
+    }
+
+    private fun cloudPrefs() = UserPreferences(
+        inferenceMode = InferenceMode.CLOUD,
+        selectedLocalModelId = "ru_fast",
+        cloudPurchaseToken = "purchase",
+        cloudConsentId = "consent",
+        cloudQuota = quota()
+    )
+
+    private fun quota() = CloudQuotaSnapshot(
+        entitlementId = "ent-1", paymentProvider = "google_play", tier = "standard",
+        billingPeriod = "monthly", status = "active", isTrial = false,
+        periodEndIso = "2099-07-01T00:00:00Z", monthlyLimitSec = 24000,
+        monthlyUsedSec = 100, monthlyRemainingSec = 23900, extraBalanceSec = 0,
+        totalRemainingSec = 23900
+    )
+
+    @Test
+    fun `revoked cloud consent before work blocks upload`() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        val note = f.pending(audio())
+        assertEquals("CLOUD", note.requestedMode)
+        f.prefs = f.prefs.copy(inferenceMode = InferenceMode.LOCAL)
+        runCatching { f.run(note) }
+        coVerify(exactly = 0) { f.cloud.processNote(any(), any(), any(), any()) }
+        assertEquals("INTERRUPTED", f.notes.getValue(note.id).processingErrorCode)
+    }
+
+    @Test
+    fun `revocation at upload boundary blocks bytes and timed out retries keep operation key`() = runTest {
+        assumeTrue(BuildConfig.CLOUD_API_BASE_URL.isNotBlank())
+        val f = Fixture()
+        f.prefs = cloudPrefs()
+        var uploadCount = 0
+        val keys = mutableListOf<String>()
+        coEvery { f.cloud.processNote(any(), any(), any(), any()) } coAnswers {
+            keys += secondArg<String>()
+            arg<suspend () -> Unit>(3).invoke()
+            uploadCount++
+            throw SocketTimeoutException("timed out")
+        }
+        val note = f.pending(audio())
+        runCatching { f.run(note) }
+        val retry = checkNotNull(f.repo.prepareRetry(note.id, forceLocal = false))
+        runCatching { f.run(retry) }
+        assertEquals(keys[0], keys[1])
+        assertEquals(2, uploadCount)
+
+        val third = checkNotNull(f.repo.prepareRetry(note.id, forceLocal = false))
+        coEvery { f.cloud.processNote(any(), any(), any(), any()) } coAnswers {
+            f.prefs = f.prefs.copy(cloudConsentId = "revoked")
+            arg<suspend () -> Unit>(3).invoke()
+            uploadCount++
+            CloudProcessResult("Transcript", "Title", "Summary", 1, quota())
+        }
+        runCatching { f.run(third) }
+        assertEquals(2, uploadCount)
+        assertEquals("INTERRUPTED", f.notes.getValue(note.id).processingErrorCode)
+    }
 }

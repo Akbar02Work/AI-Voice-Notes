@@ -1,10 +1,13 @@
 package com.example.voicenotes.data
 
 import android.content.Context
+import com.example.voicenotes.BuildConfig
+import java.util.UUID
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.network.CloudAuthExpiredException
 import com.example.voicenotes.network.CloudQuotaSnapshot
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -58,8 +61,14 @@ data class UserPreferences(
     val cloudPurchaseToken: String? = null,
     val cloudAccessToken: String? = null,
     val cloudTokenExpiresAtMs: Long = 0L,
-    val cloudQuota: CloudQuotaSnapshot? = null
-)
+    val cloudQuota: CloudQuotaSnapshot? = null,
+    val cloudConsentId: String? = null
+) {
+    val effectiveInferenceMode: InferenceMode
+        get() = if (inferenceMode == InferenceMode.CLOUD && BuildConfig.CLOUD_API_BASE_URL.isNotBlank() &&
+            !cloudPurchaseToken.isNullOrBlank() && cloudQuota?.isActive == true && !cloudConsentId.isNullOrBlank()
+        ) InferenceMode.CLOUD else InferenceMode.LOCAL
+}
 
 @Singleton
 class UserPreferencesRepository internal constructor(
@@ -71,7 +80,7 @@ class UserPreferencesRepository internal constructor(
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { stored ->
         val p = if (isLegacyCloudSelection(stored)) {
             dataStore.edit { latest ->
-                if (isLegacyCloudSelection(latest)) latest[Keys.INFERENCE_MODE] = InferenceMode.LOCAL.name
+                if (isLegacyCloudSelection(latest)) latest.useLocalMode()
             }
         } else {
             stored
@@ -92,17 +101,39 @@ class UserPreferencesRepository internal constructor(
             cloudPurchaseToken = p[Keys.CLOUD_PURCHASE_TOKEN],
             cloudAccessToken = p[Keys.CLOUD_ACCESS_TOKEN],
             cloudTokenExpiresAtMs = p[Keys.CLOUD_TOKEN_EXPIRES_AT_MS] ?: 0L,
-            cloudQuota = CloudQuotaSnapshot.fromJsonString(p[Keys.CLOUD_QUOTA_JSON])
+            cloudQuota = CloudQuotaSnapshot.fromJsonString(p[Keys.CLOUD_QUOTA_JSON]),
+            cloudConsentId = p[Keys.CLOUD_CONSENT_ID]
         )
     }
 
     private fun isLegacyCloudSelection(preferences: Preferences): Boolean =
         preferences[Keys.INFERENCE_MODE] == InferenceMode.CLOUD.name &&
-            preferences[Keys.CLOUD_PURCHASE_TOKEN].isNullOrBlank() &&
-            CloudQuotaSnapshot.fromJsonString(preferences[Keys.CLOUD_QUOTA_JSON])?.isActive != true
+            (BuildConfig.CLOUD_API_BASE_URL.isBlank() ||
+                preferences[Keys.CLOUD_CONSENT_ID].isNullOrBlank() ||
+                preferences[Keys.CLOUD_PURCHASE_TOKEN].isNullOrBlank() ||
+                CloudQuotaSnapshot.fromJsonString(preferences[Keys.CLOUD_QUOTA_JSON])?.isActive != true)
+
+    private fun MutablePreferences.useLocalMode() {
+        this[Keys.INFERENCE_MODE] = InferenceMode.LOCAL.name
+        remove(Keys.CLOUD_CONSENT_ID)
+    }
 
     suspend fun getPreferences(): UserPreferences = userPreferences.first()
-    suspend fun setInferenceMode(mode: InferenceMode) = setPref(Keys.INFERENCE_MODE, mode.name)
+
+    suspend fun setInferenceMode(mode: InferenceMode) {
+        dataStore.edit { p ->
+            if (mode == InferenceMode.CLOUD && BuildConfig.CLOUD_API_BASE_URL.isNotBlank() &&
+                !p[Keys.CLOUD_PURCHASE_TOKEN].isNullOrBlank() &&
+                CloudQuotaSnapshot.fromJsonString(p[Keys.CLOUD_QUOTA_JSON])?.isActive == true
+            ) {
+                if (p[Keys.INFERENCE_MODE] != mode.name || p[Keys.CLOUD_CONSENT_ID].isNullOrBlank()) {
+                    p[Keys.CLOUD_CONSENT_ID] = UUID.randomUUID().toString()
+                }
+                p[Keys.INFERENCE_MODE] = mode.name
+            } else p.useLocalMode()
+        }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) = setPref(Keys.THEME_MODE, mode.name)
     suspend fun setUseDynamicColor(enabled: Boolean) = setPref(Keys.USE_DYNAMIC_COLOR, enabled)
     suspend fun setManualAppColor(color: AppColor, customArgb: Int? = null) {
@@ -116,6 +147,14 @@ class UserPreferencesRepository internal constructor(
     suspend fun setOnboardingCompleted(completed: Boolean) = setPref(Keys.IS_ONBOARDING_COMPLETED, completed)
     suspend fun setLaunchWelcomeSeen(seen: Boolean) = setPref(Keys.IS_LAUNCH_WELCOME_SEEN, seen)
 
+    suspend fun selectLocalModel(modelId: String, completeOnboarding: Boolean) {
+        dataStore.edit {
+            it.useLocalMode()
+            it[Keys.SELECTED_LOCAL_MODEL_ID] = modelId
+            if (completeOnboarding) it[Keys.IS_ONBOARDING_COMPLETED] = true
+        }
+    }
+
     suspend fun setSelectedLocalModelId(modelId: String?) {
         dataStore.edit {
             if (modelId.isNullOrBlank()) it.remove(Keys.SELECTED_LOCAL_MODEL_ID) else it[Keys.SELECTED_LOCAL_MODEL_ID] = modelId
@@ -126,9 +165,16 @@ class UserPreferencesRepository internal constructor(
         purchaseToken: String,
         accessToken: String,
         expiresAtMs: Long,
-        quota: CloudQuotaSnapshot
+        quota: CloudQuotaSnapshot,
+        refreshing: UserPreferences? = null
     ) {
         dataStore.edit {
+            // A late refresh must not reconnect a disconnected or replaced Play account.
+            if (refreshing != null && (it[Keys.CLOUD_PURCHASE_TOKEN] != refreshing.cloudPurchaseToken ||
+                    it[Keys.CLOUD_ACCESS_TOKEN] != refreshing.cloudAccessToken)) {
+                throw CloudAuthExpiredException()
+            }
+            if (it[Keys.CLOUD_PURCHASE_TOKEN] != purchaseToken || !quota.isActive) it.useLocalMode()
             it[Keys.CLOUD_PURCHASE_TOKEN] = purchaseToken
             it[Keys.CLOUD_ACCESS_TOKEN] = accessToken
             it[Keys.CLOUD_TOKEN_EXPIRES_AT_MS] = expiresAtMs
@@ -138,7 +184,21 @@ class UserPreferencesRepository internal constructor(
 
     suspend fun updateCloudQuota(quota: CloudQuotaSnapshot) {
         dataStore.edit {
+            val current = CloudQuotaSnapshot.fromJsonString(it[Keys.CLOUD_QUOTA_JSON])
+            if (current?.entitlementId != quota.entitlementId) return@edit
+            if (!quota.isActive) it.useLocalMode()
             it[Keys.CLOUD_QUOTA_JSON] = quota.toJsonString()
+        }
+    }
+
+    suspend fun invalidateCloudAccess(purchaseToken: String?) {
+        dataStore.edit {
+            if (it[Keys.CLOUD_PURCHASE_TOKEN] == purchaseToken) {
+                it.useLocalMode()
+                it.remove(Keys.CLOUD_QUOTA_JSON)
+                it.remove(Keys.CLOUD_ACCESS_TOKEN)
+                it.remove(Keys.CLOUD_TOKEN_EXPIRES_AT_MS)
+            }
         }
     }
 
@@ -148,9 +208,7 @@ class UserPreferencesRepository internal constructor(
             it.remove(Keys.CLOUD_ACCESS_TOKEN)
             it.remove(Keys.CLOUD_TOKEN_EXPIRES_AT_MS)
             it.remove(Keys.CLOUD_QUOTA_JSON)
-            if (it[Keys.INFERENCE_MODE] == InferenceMode.CLOUD.name) {
-                it[Keys.INFERENCE_MODE] = InferenceMode.LOCAL.name
-            }
+            it.useLocalMode()
         }
     }
 
@@ -169,6 +227,7 @@ class UserPreferencesRepository internal constructor(
         val NOTE_CARD_DENSITY = stringPreferencesKey("note_card_density")
         val IS_ONBOARDING_COMPLETED = booleanPreferencesKey("is_onboarding_completed")
         val IS_LAUNCH_WELCOME_SEEN = booleanPreferencesKey("is_launch_welcome_seen")
+        val CLOUD_CONSENT_ID = stringPreferencesKey("cloud_consent_id")
         val CLOUD_PURCHASE_TOKEN = stringPreferencesKey("cloud_purchase_token")
         val CLOUD_ACCESS_TOKEN = stringPreferencesKey("cloud_access_token")
         val CLOUD_TOKEN_EXPIRES_AT_MS = longPreferencesKey("cloud_token_expires_at_ms")

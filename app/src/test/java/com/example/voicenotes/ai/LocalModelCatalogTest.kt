@@ -27,7 +27,7 @@ class LocalModelCatalogTest {
     }
 
     @Test
-    fun `profile state requires both ASR and LLM to be installed and rejects stale revision markers`() {
+    fun `profile state tracks installed artifacts and rejects stale revision markers`() {
         val enFast = LocalModelCatalog.findProfile("en_fast")!!
         val llmOnly = LocalModelManager.aggregateProfileState(
             profile = enFast,
@@ -59,6 +59,38 @@ class LocalModelCatalogTest {
         assertTrue("Current revision must be installed", LocalModelManager.isInstalled(artifact, dir))
         File(dir, "installed.marker").writeText("stale-revision")
         assertFalse("Stale revision must not be considered installed", LocalModelManager.isInstalled(artifact, dir))
+    }
+
+    @Test
+    fun `fast profile can be used after speech download and offers summary separately`() {
+        val fast = LocalModelCatalog.findProfile("en_fast")!!
+        val asr = fast.asrArtifact
+        val llm = fast.llmArtifact
+        assertEquals(listOf(asr), LocalModelManager.artifactsToDownloadForProfile(fast, emptySet()))
+        assertEquals(listOf(llm), LocalModelManager.artifactsToDownloadForProfile(fast, setOf(asr.id)))
+        val speechOnly = LocalModelManager.aggregateProfileState(
+            fast, ArtifactRuntimeState(asr, LocalModelInstallStatus.INSTALLED, asr.downloadSizeBytes),
+            ArtifactRuntimeState(llm, LocalModelInstallStatus.NOT_INSTALLED), true
+        )
+        assertTrue(speechOnly.isInstalled)
+        assertFalse(speechOnly.hasSummaryModel)
+        assertEquals(LocalModelInstallStatus.INSTALLED, speechOnly.status)
+        assertEquals(llm.downloadSizeBytes, speechOnly.remainingDownloadBytes)
+        val addingSummary = LocalModelManager.aggregateProfileState(
+            fast, ArtifactRuntimeState(asr, LocalModelInstallStatus.INSTALLED, asr.downloadSizeBytes),
+            ArtifactRuntimeState(llm, LocalModelInstallStatus.DOWNLOADING, llm.downloadSizeBytes / 2), true
+        )
+        assertTrue(addingSummary.isInstalled)
+        assertEquals(LocalModelInstallStatus.DOWNLOADING, addingSummary.status)
+        assertEquals(llm.downloadSizeBytes, addingSummary.downloadTotalBytes)
+        assertEquals(llm.downloadSizeBytes / 2, addingSummary.downloadedBytes)
+        val recommended = LocalModelCatalog.profiles.first { it.tier == OfflineTier.RECOMMENDED }
+        assertEquals(listOf(recommended.asrArtifact, recommended.llmArtifact), LocalModelManager.artifactsToDownloadForProfile(recommended, emptySet()))
+        val recommendedSpeechOnly = LocalModelManager.aggregateProfileState(
+            recommended, ArtifactRuntimeState(recommended.asrArtifact, LocalModelInstallStatus.INSTALLED),
+            ArtifactRuntimeState(recommended.llmArtifact, LocalModelInstallStatus.NOT_INSTALLED), true
+        )
+        assertFalse(recommendedSpeechOnly.isInstalled)
     }
 
     @Test
@@ -143,6 +175,26 @@ class LocalModelCatalogTest {
                 "Проверка голосовой заметки"
             )
         )
+    }
+
+    @Test
+    fun `local model falls back on long text and negation and rejects invented numeric facts`() {
+        val middle = "Нужно проверить 12345 задач перед релизом."
+        val longText = ("Обычная вводная фраза о планировании работы. ".repeat(45) + middle +
+            " Обычная заключительная фраза о планировании работы.".repeat(45))
+        assertFalse(canUseLocalLlm(prepareLocalLlmInput(longText)))
+        assertTrue(LocalTextProcessor().summarize(longText).summary.contains(middle))
+        assertFalse(canUseLocalLlm("Не отправлять документы до проверки."))
+        assertFalse(canUseLocalLlm("Don't send the documents before review."))
+        assertNull(parseLocalLlmSummary(
+            "Title: Project meeting\nSummary: Project meeting starts at 12 and needs review.",
+            "Project meeting starts at 9 and needs review."
+        ))
+        val result = parseLocalLlmSummary(
+            "Title: Project meeting 12\nSummary: Project meeting starts at 9 and needs review.",
+            "Project meeting starts at 9 and needs review."
+        )
+        assertTrue(result != null && !result.title.contains("12"))
     }
 
     @Test

@@ -56,11 +56,36 @@ class SubscriptionCatalogTest {
     }
 
     @Test
+    fun `one time free phase uses its actual duration`() {
+        val offer = monthlyTrial.copy(phases = listOf(phase(0, "P2W", 0, 3), phase(4_990_000, "P1M")))
+        assertEquals(14, SubscriptionCatalog.buildPlans(listOf(offer)).single().freeTrialDays)
+    }
+
+    @Test
     fun `unknown base plans and empty offers are ignored`() {
         val other = monthlyBase.copy(basePlanId = "pro-monthly", offerToken = "pro")
         val empty = yearlyBase.copy(phases = emptyList())
 
         assertEquals(emptyList<PaywallPlan>(), SubscriptionCatalog.buildPlans(listOf(other, empty)))
+    }
+
+    @Test
+    fun `unsupported introductory phases never hide full terms`() {
+        val paidIntro = monthlyTrial.copy(phases = listOf(phase(990_000, "P1M", 1, 2), phase(4_990_000, "P1M")))
+        val trialThenDiscount = monthlyTrial.copy(phases = listOf(phase(0, "P7D", 1, 2), phase(990_000, "P1M", 1, 2), phase(4_990_000, "P1M")))
+        val calendarTrial = monthlyTrial.copy(phases = listOf(phase(0, "P1M", 1, 2), phase(4_990_000, "P1M")))
+        val wrongRenewal = monthlyTrial.copy(phases = listOf(phase(0, "P7D", 1, 2), phase(4_990_000, "P3M")))
+        for (unsupported in listOf(paidIntro, trialThenDiscount, calendarTrial, wrongRenewal)) {
+            assertEquals("monthly-base", SubscriptionCatalog.buildPlans(listOf(unsupported, monthlyBase)).single().offerToken)
+            assertEquals(emptyList<PaywallPlan>(), SubscriptionCatalog.buildPlans(listOf(unsupported)))
+        }
+    }
+
+    @Test
+    fun `trial must be finite and followed by a positive recurring price`() {
+        val freeForever = monthlyTrial.copy(phases = listOf(phase(0, "P7D", 1, 1), phase(4_990_000, "P1M")))
+        val noPaidRenewal = monthlyTrial.copy(phases = listOf(phase(0, "P7D", 1, 2), phase(0, "P1M")))
+        assertEquals(emptyList<PaywallPlan>(), SubscriptionCatalog.buildPlans(listOf(freeForever, noPaidRenewal)))
     }
 
     @Test

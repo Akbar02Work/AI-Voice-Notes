@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PcmSegmenterTest {
+    @Test
+    fun nearSilenceDoesNotDiscardQuietSpeechAfterAPause() {
+        val pcm = FloatArray(16_000) { if (it % 50 == 0) 9f / 32768 else 0f }
+        assertTrue(isNearSilence(pcm, 16_000))
+        for (i in 14_000 until 15_000) pcm[i] = if (i % 2 == 0) 0.001f else -0.001f
+        assertTrue(!isNearSilence(pcm, 16_000))
+    }
+
 
     @Test
     fun `long audio is cut at the pause, segments stay bounded and no sample is lost`() {

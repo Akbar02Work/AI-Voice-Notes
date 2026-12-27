@@ -19,6 +19,7 @@ import java.util.IdentityHashMap
 sealed class AppError {
     data object NoInternet : AppError()
     data object Timeout : AppError()
+    data object ModelDeletionFailed : AppError()
     data object LocalModeNotReady : AppError()
     data class LocalInferenceFailed(val message: String?) : AppError()
     data class CloudQuotaExceeded(val requiredSec: Int = 0, val remainingSec: Int = 0) : AppError()
@@ -35,6 +36,7 @@ sealed class AppError {
 
 object ErrorHandler {
     fun fromException(e: Throwable): AppError = when (e) {
+        is com.example.voicenotes.ai.LocalModelDeletionException -> AppError.ModelDeletionFailed
         is LocalModelUnavailableException -> AppError.LocalModeNotReady
         is LocalInferenceException -> AppError.LocalInferenceFailed(e.message)
         is CloudQuotaExceededException -> AppError.CloudQuotaExceeded(e.requiredSec, e.remainingSec)
@@ -79,8 +81,9 @@ object ErrorHandler {
     fun getLocalizedMessage(context: Context, error: AppError): String = when (error) {
         is AppError.NoInternet -> context.getString(R.string.error_no_internet)
         is AppError.Timeout -> context.getString(R.string.error_timeout)
+        is AppError.ModelDeletionFailed -> context.getString(R.string.error_model_delete)
         is AppError.LocalModeNotReady -> context.getString(R.string.error_local_mode_not_ready)
-        is AppError.LocalInferenceFailed -> error.message?.takeIf(String::isNotBlank) ?: context.getString(R.string.note_status_failed)
+        is AppError.LocalInferenceFailed -> context.getString(R.string.note_status_failed)
         is AppError.CloudQuotaExceeded -> context.getString(R.string.error_cloud_quota_exceeded)
         is AppError.CloudSubscriptionInactive -> context.getString(R.string.error_cloud_subscription_inactive)
         is AppError.CloudAudioTooLong -> {
@@ -93,7 +96,6 @@ object ErrorHandler {
         }
         is AppError.CloudProcessingFailed -> when {
             error.refunded -> context.getString(R.string.error_cloud_processing_refunded)
-            !error.message.isNullOrBlank() -> error.message
             else -> context.getString(R.string.error_cloud_processing_failed)
         }
         is AppError.RecordingStart -> context.getString(R.string.error_recording_start)
@@ -101,6 +103,6 @@ object ErrorHandler {
         is AppError.DeleteFailed -> context.getString(R.string.error_delete_failed)
         is AppError.UpdateFailed -> context.getString(R.string.error_update_failed)
         is AppError.AudioFileMissing -> context.getString(R.string.error_audio_file_missing)
-        is AppError.Unknown -> error.message?.takeIf(String::isNotBlank) ?: context.getString(R.string.error_unknown)
+        is AppError.Unknown -> context.getString(R.string.error_unknown)
     }
 }

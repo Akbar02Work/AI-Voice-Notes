@@ -13,7 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.example.voicenotes.util.openExternalUrl
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -38,7 +40,12 @@ private val libraryNotices = listOf(
 /** Models come from the catalog, so a new model brings its license notice along automatically. */
 @Composable
 internal fun LicensesDialog(onDismiss: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    fun openNotice(url: String) {
+        if (!openExternalUrl(context, url)) {
+            Toast.makeText(context, R.string.license_link_error, Toast.LENGTH_LONG).show()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.settings_licenses_title)) },
@@ -52,7 +59,7 @@ internal fun LicensesDialog(onDismiss: () -> Unit) {
                     LicenseRow(
                         name = stringResource(artifact.nameRes),
                         license = artifact.license,
-                        onClick = { runCatching { uriHandler.openUri(artifact.sourcePageUrl) } }
+                        onClick = { openNotice(artifact.sourcePageUrl) }
                     )
                 }
                 LicenseHeading(stringResource(R.string.licenses_libraries_heading))
@@ -60,7 +67,7 @@ internal fun LicensesDialog(onDismiss: () -> Unit) {
                     LicenseRow(
                         name = notice.name,
                         license = notice.license,
-                        onClick = { runCatching { uriHandler.openUri(notice.url) } }
+                        onClick = { openNotice(notice.url) }
                     )
                 }
             }

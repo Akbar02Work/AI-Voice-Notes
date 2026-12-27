@@ -1,6 +1,8 @@
 package com.example.voicenotes.ui
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
@@ -56,6 +58,7 @@ import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.R
 import com.example.voicenotes.SettingsViewModel
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.ai.LocalModelCatalog
 import com.example.voicenotes.billing.SubscriptionCatalog
 import com.example.voicenotes.data.AppColor
 import com.example.voicenotes.data.NoteCardDensity
@@ -95,12 +98,14 @@ private val orderedThemeModes = listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMod
 fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val prefs = viewModel.userPreferences.collectAsStateWithLifecycle().value ?: return
     val localModels by viewModel.localModels.collectAsStateWithLifecycle()
+    val downloadModel = rememberDownloadAction(viewModel::downloadLocalModel)
     val cloudQuota by viewModel.cloudQuota.collectAsStateWithLifecycle()
     val isRefreshingQuota by viewModel.isRefreshingQuota.collectAsStateWithLifecycle()
-    val cloudError by viewModel.cloudError.collectAsStateWithLifecycle()
+    val settingsError by viewModel.settingsError.collectAsStateWithLifecycle()
     val spacing = MaterialTheme.spacing
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val openDocument = rememberLegalDocumentOpener()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentLanguage by remember { mutableStateOf(getCurrentLanguage()) }
@@ -123,21 +128,32 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
         }
     )
 
-    if (showPaywall) {
-        CloudPaywallSheet(
-            onDismiss = { showPaywall = false },
-            onActivated = { showPaywall = false }
+    var askCloudConsent by rememberSaveable { mutableStateOf(false) }
+    if (askCloudConsent) {
+        CloudConsentDialog(
+            onDismiss = { askCloudConsent = false },
+            onEnable = {
+                askCloudConsent = false
+                viewModel.setInferenceMode(InferenceMode.CLOUD)
+            }
         )
     }
 
-    LaunchedEffect(cloudError) {
-        cloudError?.let { err ->
+    if (showPaywall) {
+        CloudPaywallSheet(
+            onDismiss = { showPaywall = false },
+            onActivated = { viewModel.setInferenceMode(InferenceMode.CLOUD); showPaywall = false }
+        )
+    }
+
+    LaunchedEffect(settingsError) {
+        settingsError?.let { err ->
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = ErrorHandler.getLocalizedMessage(context, err),
                 duration = SnackbarDuration.Short
             )
-            viewModel.clearCloudError()
+            viewModel.clearSettingsError()
         }
     }
 
@@ -180,10 +196,15 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
             Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
                 SettingsSectionHeading(stringResource(R.string.settings_inference_mode))
                 ProcessingModeSelector(
-                    inferenceMode = prefs.inferenceMode,
+                    inferenceMode = prefs.effectiveInferenceMode,
+                    hasLocalModel = localModels.any { it.isInstalled && it.id == LocalModelCatalog.resolveProfileId(prefs.selectedLocalModelId) },
+                    cloudEnabled = BuildConfig.CLOUD_API_BASE_URL.isNotBlank(),
                     cloudQuota = cloudQuota ?: prefs.cloudQuota,
                     isRefreshingQuota = isRefreshingQuota,
-                    onSelectMode = viewModel::setInferenceMode,
+                    onSelectMode = { mode ->
+                        if (mode == InferenceMode.LOCAL) viewModel.setInferenceMode(mode)
+                        else if (prefs.effectiveInferenceMode != mode) askCloudConsent = true
+                    },
                     onRefreshQuota = viewModel::refreshCloudQuota,
                     onOpenPaywall = { showPaywall = true },
                     onManageSubscription = { openPlaySubscriptions(context) }
@@ -196,7 +217,7 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                 OfflineModelsPanel(
                     states = localModels,
                     activeModelId = prefs.selectedLocalModelId,
-                    onDownload = viewModel::downloadLocalModel,
+                    onDownload = downloadModel,
                     onPause = viewModel::pauseLocalModel,
                     onCancel = viewModel::cancelLocalModel,
                     onDelete = viewModel::deleteLocalModel,
@@ -329,14 +350,14 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                         headlineContent = { Text(stringResource(R.string.settings_privacy_title)) },
                         supportingContent = {
                             Text(
-                                text = stringResource(R.string.settings_privacy_body),
+                                text = stringResource(if (BuildConfig.CLOUD_API_BASE_URL.isBlank()) R.string.settings_privacy_body_local else R.string.settings_privacy_body),
                                 color = cs.onSurfaceVariant
                             )
                         },
                         leadingContent = { Icon(Icons.Outlined.Lock, null) },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable(role = Role.Button) {
-                            openExternalUrl(context, context.getString(R.string.legal_privacy_url))
+                            openDocument(context.getString(R.string.legal_privacy_url))
                         }
                     )
                     SettingsListDivider()
@@ -351,7 +372,7 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                         leadingContent = { Icon(Icons.Outlined.Gavel, null) },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable(role = Role.Button) {
-                            openExternalUrl(context, context.getString(R.string.legal_terms_url))
+                            openDocument(context.getString(R.string.legal_terms_url))
                         }
                     )
                     SettingsListDivider()
@@ -373,8 +394,8 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                 LicensesDialog(onDismiss = { showLicenses = false })
             }
 
-            // 5. Developer: Cloud Test (DEBUG builds only)
             if (BuildConfig.DEBUG) {
+                DebugToolEntries()
                 DebugCloudTestSection(
                     baseUrl = viewModel.cloudBaseUrl,
                     cloudQuota = cloudQuota ?: prefs.cloudQuota,
@@ -384,6 +405,33 @@ fun SettingsScreen(onBackClick: () -> Unit, viewModel: SettingsViewModel = hiltV
                     onDisconnect = viewModel::disconnectCloud
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DebugToolEntries() {
+    val context = LocalContext.current
+    val tools = remember(context) {
+        val intent = Intent("${context.packageName}.DEBUG_TOOL").setPackage(context.packageName)
+        context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+    }
+    if (tools.isEmpty()) return
+
+    SettingsListGroup {
+        for (tool in tools) {
+            val activity = tool.activityInfo
+            ListItem(
+                headlineContent = { Text(tool.loadLabel(context.packageManager).toString()) },
+                supportingContent = activity.descriptionRes.takeIf { it != 0 }?.let { description ->
+                    { Text(stringResource(description)) }
+                },
+                leadingContent = { Icon(Icons.Outlined.Smartphone, null) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button) {
+                    context.startActivity(Intent().setClassName(activity.packageName, activity.name))
+                }
+            )
         }
     }
 }
@@ -422,6 +470,8 @@ private fun SettingsListDivider() {
 private fun ProcessingModeSelector(
     inferenceMode: InferenceMode,
     cloudQuota: CloudQuotaSnapshot?,
+    hasLocalModel: Boolean,
+    cloudEnabled: Boolean,
     isRefreshingQuota: Boolean,
     onSelectMode: (InferenceMode) -> Unit,
     onRefreshQuota: () -> Unit,
@@ -486,16 +536,12 @@ private fun ProcessingModeSelector(
                     Text(
                         text = stringResource(R.string.settings_inference_local),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = stringResource(R.string.settings_mode_local_subtitle),
+                        text = stringResource(if (hasLocalModel) R.string.settings_mode_local_subtitle else R.string.settings_record_only),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (localSelected) cs.onSecondaryContainer.copy(alpha = 0.80f) else cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = if (localSelected) cs.onSecondaryContainer.copy(alpha = 0.80f) else cs.onSurfaceVariant
                     )
                 }
                 if (localSelected) {
@@ -510,7 +556,9 @@ private fun ProcessingModeSelector(
         }
 
         // Cloud option: interactive with quota when subscribed, otherwise muted Premium placeholder
-        if (cloudQuota != null && cloudQuota.isActive) {
+        if (!cloudEnabled) {
+            // Cloud is absent from this build.
+        } else if (cloudQuota != null && cloudQuota.isActive) {
             ActiveCloudModeCard(
                 quota = cloudQuota,
                 selected = cloudSelected,
@@ -553,16 +601,12 @@ private fun ProcessingModeSelector(
                         Text(
                             text = stringResource(R.string.settings_mode_cloud_title),
                             style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = cs.onSurface
                         )
                         Text(
                             text = stringResource(R.string.settings_mode_cloud_subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = cs.onSurfaceVariant
                         )
                     }
                     Surface(
@@ -602,8 +646,6 @@ private fun ActiveCloudModeCard(
     val cs = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.medium
     val secondaryTextColor = if (selected) cs.onSecondaryContainer.copy(alpha = 0.80f) else cs.onSurfaceVariant
-    val usedMin = quota.monthlyUsedSec / 60
-    val limitMin = quota.monthlyLimitSec / 60
     val progress = if (quota.monthlyLimitSec > 0) {
         (quota.monthlyUsedSec.toFloat() / quota.monthlyLimitSec.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -614,11 +656,15 @@ private fun ActiveCloudModeCard(
     val formattedPeriodEnd = remember(quotaPeriodEnd, Locale.getDefault()) {
         quotaPeriodEnd?.let(::formatShortIsoDate)
     }
-    val usageText = if (formattedPeriodEnd != null) {
-        stringResource(R.string.settings_cloud_quota_usage_until, usedMin, limitMin, formattedPeriodEnd)
+    val remaining = quota.totalRemainingSec.coerceAtLeast(0)
+    val remainingText = if (remaining in 1..59) {
+        stringResource(R.string.settings_cloud_remaining_seconds, remaining)
     } else {
-        stringResource(R.string.settings_cloud_quota_usage, usedMin, limitMin)
+        stringResource(R.string.settings_cloud_remaining_minutes, remaining / 60)
     }
+    val usageText = if (formattedPeriodEnd != null) {
+        stringResource(R.string.settings_cloud_remaining_until, remainingText, formattedPeriodEnd)
+    } else remainingText
 
     Surface(
         modifier = Modifier
@@ -665,9 +711,7 @@ private fun ActiveCloudModeCard(
                         Text(
                             text = stringResource(R.string.settings_mode_cloud_title),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.SemiBold
                         )
                         Surface(
                             shape = CircleShape,

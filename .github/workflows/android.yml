@@ -2,9 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, release-prep ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, release-prep ]
 
 jobs:
   build:
@@ -27,8 +27,8 @@ jobs:
     - name: Run unit tests (incl. Room migrations via Robolectric)
       run: ./gradlew testDebugUnitTest
 
-    - name: Build debug APK
-      run: ./gradlew assembleDebug
+    - name: Build debug and unsigned release artifacts
+      run: ./gradlew assembleDebug assembleRelease bundleRelease
 
     - name: Upload APK artifact
       uses: actions/upload-artifact@v6
@@ -62,13 +62,13 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Run lint
-      run: ./gradlew lintDebug
+    - name: Run release lint
+      run: ./gradlew lintRelease
 
     - name: Upload lint report
       if: always()
       uses: actions/upload-artifact@v6
       with:
         name: lint-report
-        path: app/build/reports/lint-results-debug.html
+        path: app/build/reports/lint-results-release.html
         retention-days: 7

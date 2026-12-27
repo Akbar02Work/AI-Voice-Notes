@@ -10,10 +10,14 @@ interface VoiceRecorder {
     fun stop()
     fun cancel()
     fun maxAmplitude(): Int
+    fun setOnError(listener: () -> Unit) {}
 }
 
 class AudioRecorder(private val context: Context) : VoiceRecorder {
-    private var recorder: MediaRecorder? = null
+    @Volatile private var recorder: MediaRecorder? = null
+    private var errorListener: (() -> Unit)? = null
+
+    override fun setOnError(listener: () -> Unit) { errorListener = listener }
     private var currentOutputFile: File? = null
 
     @Synchronized
@@ -59,6 +63,7 @@ class AudioRecorder(private val context: Context) : VoiceRecorder {
         bitRateBps: Int
     ) {
         instance.apply {
+            setOnErrorListener { failed, _, _ -> if (failed === recorder) errorListener?.invoke() }
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -74,14 +79,10 @@ class AudioRecorder(private val context: Context) : VoiceRecorder {
     @Synchronized
     override fun stop() {
         val current = recorder ?: return
-        val outputFile = currentOutputFile
         recorder = null
         currentOutputFile = null
         try {
             current.stop()
-        } catch (e: RuntimeException) {
-            outputFile?.let { runCatching { it.delete() } }
-            throw e
         } finally {
             runCatching { current.reset() }
             runCatching { current.release() }

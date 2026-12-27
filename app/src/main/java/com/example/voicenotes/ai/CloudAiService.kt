@@ -20,7 +20,8 @@ internal interface CloudAiGateway {
     suspend fun processNote(
         audioFile: File,
         idempotencyKey: String,
-        languageHint: String? = null
+        languageHint: String? = null,
+        beforeUpload: suspend () -> Unit
     ): CloudProcessResult
 }
 
@@ -52,18 +53,31 @@ class CloudAiService internal constructor(
         purchaseToken: String,
         productId: String? = CloudApiClient.DEFAULT_SUBSCRIPTION_PRODUCT_ID,
         promoCode: String? = null
+    ): CloudAuthSession = requestSession(purchaseToken, productId, promoCode, refreshing = null)
+
+    private suspend fun requestSession(
+        purchaseToken: String,
+        productId: String?,
+        promoCode: String?,
+        refreshing: UserPreferences?
     ): CloudAuthSession {
         if (!apiClient.isConfigured) throw CloudNotConfiguredException()
-        val session = apiClient.authenticateGooglePlay(
-            purchaseToken = purchaseToken,
-            productId = productId,
-            promoCode = promoCode
-        )
+        val session = try {
+            apiClient.authenticateGooglePlay(
+                purchaseToken = purchaseToken,
+                productId = productId,
+                promoCode = promoCode
+            )
+        } catch (e: CloudSubscriptionInactiveException) {
+            userPreferences.invalidateCloudAccess(purchaseToken.trim())
+            throw e
+        }
         userPreferences.saveCloudSession(
             purchaseToken = purchaseToken.trim(),
             accessToken = session.accessToken,
             expiresAtMs = session.expiresAtMs,
-            quota = session.quota
+            quota = session.quota,
+            refreshing = refreshing
         )
         return session
     }
@@ -77,9 +91,18 @@ class CloudAiService internal constructor(
     override suspend fun processNote(
         audioFile: File,
         idempotencyKey: String,
-        languageHint: String?
+        languageHint: String?,
+        beforeUpload: suspend () -> Unit
     ): CloudProcessResult {
         val result = withValidToken { token ->
+            val quota = apiClient.getQuota(token)
+            val current = userPreferences.getPreferences()
+            if (current.cloudAccessToken != token || current.cloudQuota?.entitlementId != quota.entitlementId) {
+                throw CloudAuthExpiredException()
+            }
+            userPreferences.updateCloudQuota(quota)
+            if (!quota.isActive) throw CloudSubscriptionInactiveException(status = quota.status)
+            beforeUpload()
             apiClient.processNote(
                 accessToken = token,
                 audioFile = audioFile,
@@ -97,6 +120,16 @@ class CloudAiService internal constructor(
 
     private suspend fun <T> withValidToken(block: suspend (accessToken: String) -> T): T {
         if (!apiClient.isConfigured) throw CloudNotConfiguredException()
+        val purchase = userPreferences.getPreferences().cloudPurchaseToken
+        try {
+            return executeWithRefresh(block)
+        } catch (e: CloudSubscriptionInactiveException) {
+            userPreferences.invalidateCloudAccess(purchase)
+            throw e
+        }
+    }
+
+    private suspend fun <T> executeWithRefresh(block: suspend (String) -> T): T {
         val initialToken = resolveAccessToken(forceRefresh = false)
         return try {
             block(initialToken)
@@ -120,7 +153,9 @@ class CloudAiService internal constructor(
             }
             val purchaseToken = latest.cloudPurchaseToken?.takeIf(String::isNotBlank)
                 ?: throw CloudSubscriptionInactiveException(message = "Cloud AI subscription is not connected")
-            authenticate(purchaseToken).accessToken
+            requestSession(
+                purchaseToken, CloudApiClient.DEFAULT_SUBSCRIPTION_PRODUCT_ID, promoCode = null, refreshing = latest
+            ).accessToken
         }
     }
 

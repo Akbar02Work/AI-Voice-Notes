@@ -10,6 +10,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -42,11 +43,9 @@ data class CloudQuotaSnapshot(
     val quotaPeriodEndIso: String? = null
 ) {
     val isActive: Boolean
-        get() = when (status.lowercase()) {
-            "canceled" -> runCatching { OffsetDateTime.parse(periodEndIso).toInstant().isAfter(Instant.now()) }
+        get() = status.lowercase() in ACTIVE_STATUSES &&
+            runCatching { OffsetDateTime.parse(periodEndIso).toInstant().isAfter(Instant.now()) }
                 .getOrDefault(false)
-            else -> status.lowercase() in ACTIVE_STATUSES
-        }
 
     fun toJsonString(): String = buildJsonObject {
         put("entitlement_id", entitlementId)
@@ -65,17 +64,17 @@ data class CloudQuotaSnapshot(
     }.toString()
 
     companion object {
-        private val ACTIVE_STATUSES = setOf("active", "in_grace_period")
+        private val ACTIVE_STATUSES = setOf("active", "in_grace_period", "canceled")
         private val json = Json { isLenient = true; ignoreUnknownKeys = true }
 
         fun fromJsonObject(obj: JsonObject): CloudQuotaSnapshot = CloudQuotaSnapshot(
-            entitlementId = obj.stringField("entitlement_id").orEmpty(),
+            entitlementId = obj.requiredText("entitlement_id"),
             paymentProvider = obj.stringField("payment_provider") ?: "google_play",
             tier = obj.stringField("tier") ?: "standard",
             billingPeriod = obj.stringField("billing_period") ?: "monthly",
-            status = obj.stringField("status") ?: "inactive",
+            status = obj.requiredText("status"),
             isTrial = obj.booleanField("is_trial") ?: false,
-            periodEndIso = obj.stringField("period_end").orEmpty(),
+            periodEndIso = obj.requiredText("period_end"),
             monthlyLimitSec = obj.intField("monthly_limit_sec") ?: 0,
             monthlyUsedSec = obj.intField("monthly_used_sec") ?: 0,
             monthlyRemainingSec = obj.intField("monthly_remaining_sec") ?: 0,
@@ -135,6 +134,7 @@ class CloudAudioTooLongException(
 ) : RuntimeException(message)
 
 class CloudProcessingException(
+    val code: String? = null,
     val refunded: Boolean = false,
     message: String = "Cloud AI processing failed"
 ) : RuntimeException(message)
@@ -240,13 +240,21 @@ class CloudApiClient internal constructor(
             val quotaObj = obj["quota"] as? JsonObject
                 ?: throw CloudProcessingException(message = "Missing quota in process response")
             CloudProcessResult(
-                rawText = obj.stringField("raw_text").orEmpty(),
-                title = obj.stringField("title")?.takeIf(String::isNotBlank) ?: "Voice note",
-                summary = obj.stringField("summary").orEmpty(),
-                durationSec = obj.intField("duration_sec") ?: 0,
+                rawText = obj.requiredText("raw_text"),
+                title = obj.requiredText("title"),
+                summary = obj.stringField("summary") ?: throw CloudProcessingException(),
+                durationSec = obj.intField("duration_sec")?.takeIf { it > 0 } ?: throw CloudProcessingException(),
                 quota = CloudQuotaSnapshot.fromJsonObject(quotaObj)
             )
         }
+    }
+
+    /** Reports a category only. Requests never include an audio file, note content or purchase token. */
+    suspend fun reportResult(reason: String) = withContext(ioDispatcher) {
+        val body = buildJsonObject { put("reason", reason) }.toString()
+        val request = Request.Builder().url(requireBaseUrl() + "/v1/feedback")
+            .post(body.toRequestBody(JSON_MEDIA_TYPE)).build()
+        executeAndParse(request) { Unit }
     }
 
     private fun requireBaseUrl(): String {
@@ -255,20 +263,24 @@ class CloudApiClient internal constructor(
         return resolved
     }
 
-    private fun <T> executeAndParse(request: Request, parser: (String) -> T): T {
-        okHttpClient.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw mapHttpError(response.code, rawBody)
-            }
-            return parser(rawBody)
+    // All callers use the IO dispatcher. Link coroutine cancellation to the socket as well.
+    private suspend fun <T> executeAndParse(request: Request, parser: (String) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            val call = okHttpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            continuation.resumeWith(runCatching {
+                call.execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) throw mapHttpError(response.code, rawBody)
+                    parser(rawBody)
+                }
+            })
         }
-    }
 
     private fun parseObject(raw: String): JsonObject = try {
         json.parseToJsonElement(raw).jsonObject
     } catch (e: Exception) {
-        throw CloudProcessingException(message = "Invalid response from Cloud AI server: ${e.message}")
+        throw CloudProcessingException()
     }
 
     internal fun mapHttpError(httpCode: Int, rawBody: String): Throwable {
@@ -313,6 +325,7 @@ class CloudApiClient internal constructor(
 
             else ->
                 CloudProcessingException(
+                    code = code,
                     refunded = false,
                     message = detailMessage ?: "Cloud AI request failed (HTTP $httpCode)"
                 )
@@ -354,3 +367,6 @@ private fun JsonObject.intField(key: String): Int? =
 
 private fun JsonObject.booleanField(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.booleanOrNull
+
+private fun JsonObject.requiredText(key: String): String =
+    stringField(key)?.takeIf(String::isNotBlank) ?: throw CloudProcessingException()

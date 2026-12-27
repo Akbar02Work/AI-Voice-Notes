@@ -16,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
@@ -27,36 +29,43 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.voicenotes.ai.InferenceMode
 import com.example.voicenotes.data.NoteRepository
 import com.example.voicenotes.data.NoteProcessingProgress
 import com.example.voicenotes.ui.AppSnackbarHost
 import com.example.voicenotes.ui.adaptiveTopBarNestedScroll
 import com.example.voicenotes.ui.isCompactTopBarHeight
 import com.example.voicenotes.ui.RenameNoteDialog
+import com.example.voicenotes.ui.ReprocessDialog
 import com.example.voicenotes.ui.rememberNoteTextExporter
+import com.example.voicenotes.ui.MAX_SHARED_CHARS
+import com.example.voicenotes.ui.copyNoteText
 import com.example.voicenotes.ui.shareNoteText
 import com.example.voicenotes.ui.launch.ReportLaunchContentReady
 import com.example.voicenotes.ui.launch.isSystemReduceMotionEnabled
 import com.example.voicenotes.ui.theme.*
 import com.example.voicenotes.util.ErrorHandler
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -109,11 +118,13 @@ private fun NotesSectionHeader(
     }
 }
 
-private fun LazyItemScope.noteListItemAnimation(reducedMotion: Boolean): Modifier =
+private data class SharePreview(val subject: String, val text: String, val count: Int, val selected: Int)
+
+private fun Modifier.noteListItemAnimation(scope: LazyItemScope, reducedMotion: Boolean): Modifier =
     if (reducedMotion) {
-        Modifier
-    } else {
-        Modifier.animateItem(
+        this
+    } else with(scope) {
+        this@noteListItemAnimation.animateItem(
             fadeInSpec = AIVoiceNotesMotion.fadeTween(),
             placementSpec = AIVoiceNotesMotion.snappySpring(),
             fadeOutSpec = AIVoiceNotesMotion.fadeTween()
@@ -131,16 +142,19 @@ fun NotesListScreen(
     onTrashClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val allNotes by viewModel.notes.collectAsStateWithLifecycle()
-    val filteredNotes by viewModel.filteredNotes.collectAsStateWithLifecycle()
+    val library by viewModel.library.collectAsStateWithLifecycle()
+    val allNotes = library?.all.orEmpty()
+    val filteredNotes = library?.filtered.orEmpty()
     val trashedCount by viewModel.trashedCount.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isSearchActive by viewModel.isSearchActive.collectAsStateWithLifecycle()
-    val hasLoadedNotes by viewModel.hasLoadedNotes.collectAsStateWithLifecycle()
+    val hasLoadedNotes = library != null
     val noteCardDensity by viewModel.noteCardDensity.collectAsStateWithLifecycle()
+    val recordingPreferences by viewModel.recordingPreferences.collectAsStateWithLifecycle()
+    val useCloud = recordingPreferences?.effectiveInferenceMode == InferenceMode.CLOUD
+    val canTranscribe = useCloud || !recordingPreferences?.selectedLocalModelId.isNullOrBlank()
     val isSelectionMode by viewModel.isSelectionMode.collectAsStateWithLifecycle()
     val selectedNoteIds by viewModel.selectedNoteIds.collectAsStateWithLifecycle()
     val processingStages by NoteProcessingProgress.stages.collectAsStateWithLifecycle()
@@ -163,6 +177,77 @@ fun NotesListScreen(
     val searchFocusRequester = remember { FocusRequester() }
     var sheetNote by remember { mutableStateOf<NoteUi?>(null) }
     var renamingNote by remember { mutableStateOf<NoteUi?>(null) }
+    var reprocessingNote by remember { mutableStateOf<NoteUi?>(null) }
+    var confirmCancel by remember { mutableStateOf(false) }
+    var sharePreview by remember { mutableStateOf<SharePreview?>(null) }
+    val recordingLocked = uiState.isRecording || uiState.isRecordingBusy
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var startOnResume by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && startOnResume) {
+                startOnResume = false
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    viewModel.startRecording(context, recordingsDir)
+                }
+            }
+            if (event == Lifecycle.Event.ON_STOP && context.findActivity()?.isChangingConfigurations != true) {
+                startOnResume = false
+                confirmCancel = false
+                viewModel.stopRecording(interrupted = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    BackHandler(enabled = recordingLocked) { }
+
+    if (confirmCancel && uiState.isRecording) {
+        AlertDialog(
+            onDismissRequest = { confirmCancel = false },
+            title = { Text(stringResource(R.string.recording_cancel_title)) },
+            text = { Text(stringResource(R.string.recording_cancel_message)) },
+            confirmButton = { TextButton(onClick = { confirmCancel = false; viewModel.cancelRecording() }) { Text(stringResource(R.string.recording_cancel_confirm)) } },
+            dismissButton = { TextButton(onClick = { confirmCancel = false }) { Text(stringResource(R.string.recording_continue)) } }
+        )
+    }
+    sharePreview?.let { (subject, content, count, selected) ->
+        val export = content.length > MAX_SHARED_CHARS
+        val title = if (export) stringResource(R.string.notes_export_selection)
+            else pluralStringResource(R.plurals.recording_share_title, count, count)
+        val body = when {
+            export -> stringResource(R.string.notes_export_explanation)
+            content.length > 4_000 -> content.take(4_000) + "…\n\n" + stringResource(R.string.notes_share_preview_short)
+            else -> content
+        }
+        val preview = if (count < selected) {
+            stringResource(R.string.notes_export_count, count, selected) + "\n\n" + body
+        } else body
+        AlertDialog(
+            onDismissRequest = { sharePreview = null },
+            title = { Text(title) },
+            text = { Text(preview, modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = {
+                sharePreview = null
+                if (export) exportNoteText(subject, content)
+                else if (shareNoteText(context, subject, content)) viewModel.clearSelection()
+            }) { Text(stringResource(if (export) R.string.note_details_action_export_txt else R.string.notes_action_share)) } },
+            dismissButton = { TextButton(onClick = { sharePreview = null }) { Text(stringResource(R.string.recording_share_cancel)) } }
+        )
+    }
+    reprocessingNote?.let { note ->
+        if (note.processingErrorCode == "CLOUD_LIMIT") {
+            LaunchedEffect(note.id) {
+                reprocessingNote = null
+                if (recordingPreferences?.selectedLocalModelId.isNullOrBlank()) onSettingsClick()
+                else viewModel.retryNote(note, forceLocal = true)
+            }
+        } else ReprocessDialog(onDismiss = { reprocessingNote = null }, onConfirm = { forceLocal ->
+            reprocessingNote = null
+            if (forceLocal && recordingPreferences?.selectedLocalModelId.isNullOrBlank()) onSettingsClick()
+            else viewModel.retryNote(note, forceLocal)
+        })
+    }
 
     val pinnedNotes = remember(filteredNotes) { filteredNotes.filter { it.isPinned } }
     val dayGroups = remember(filteredNotes) { groupNotesByDay(filteredNotes.filter { !it.isPinned }) }
@@ -205,7 +290,8 @@ fun NotesListScreen(
     }
     LaunchedEffect(uiState.recordingTooShortNotice) {
         if (uiState.recordingTooShortNotice) {
-            snackbarHostState.showSnackbar(context.getString(R.string.notes_recording_too_short), duration = SnackbarDuration.Short)
+            val message = if (canTranscribe) R.string.notes_recording_too_short else R.string.note_details_draft_heading
+            snackbarHostState.showSnackbar(context.getString(message), duration = SnackbarDuration.Short)
             viewModel.clearRecordingTooShortNotice()
         }
     }
@@ -213,7 +299,12 @@ fun NotesListScreen(
     var permissionLauncherRef: ManagedActivityResultLauncher<String, Boolean>? = null
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
-            viewModel.startRecording(context, recordingsDir)
+            // Permission results can arrive between onStart and onResume.
+            when (lifecycleOwner.lifecycle.currentState) {
+                Lifecycle.State.RESUMED -> viewModel.startRecording(context, recordingsDir)
+                Lifecycle.State.STARTED -> startOnResume = true
+                else -> Unit
+            }
         } else if (permissionSnackbarJob?.isActive != true) {
             permissionSnackbarJob = coroutineScope.launch {
                 if (snackbarHostState.currentSnackbarData != null) return@launch
@@ -263,62 +354,52 @@ fun NotesListScreen(
 
     fun onCancelRecordClick() {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        viewModel.cancelRecording()
+        confirmCancel = true
     }
 
-    fun onMoveNoteToTrash(note: NoteUi) {
-        viewModel.moveToTrash(note.id)
+    fun showUndoTrash(ids: List<Long>) {
         coroutineScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(
-                message = context.getString(R.string.notes_moved_to_trash_snackbar),
-                actionLabel = context.getString(R.string.common_undo),
-                duration = SnackbarDuration.Long
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                viewModel.restoreFromTrash(note.id)
-            }
-        }
-    }
-
-    fun onMoveSelectedToTrash() {
-        val movedIds = viewModel.moveSelectedToTrash()
-        if (movedIds.isEmpty()) return
-        coroutineScope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val message = context.resources.getQuantityString(
-                R.plurals.notes_moved_to_trash_count,
-                movedIds.size,
-                movedIds.size
-            )
+            val message = if (ids.size == 1) context.getString(R.string.notes_moved_to_trash_snackbar)
+            else context.resources.getQuantityString(R.plurals.notes_moved_to_trash_count, ids.size, ids.size)
             val result = snackbarHostState.showSnackbar(
                 message = message,
                 actionLabel = context.getString(R.string.common_undo),
                 duration = SnackbarDuration.Long
             )
-            if (result == SnackbarResult.ActionPerformed) {
-                viewModel.restoreNotesFromTrash(movedIds)
-            }
+            if (result == SnackbarResult.ActionPerformed) viewModel.restoreNotesFromTrash(ids)
         }
     }
 
+    fun onMoveNoteToTrash(note: NoteUi) {
+        viewModel.moveToTrash(note.id) { showUndoTrash(listOf(note.id)) }
+    }
+
+    fun onMoveSelectedToTrash() {
+        viewModel.moveSelectedToTrash(::showUndoTrash)
+    }
+
     fun onShareSelectedNotes() {
-        if (selectedNotes.isEmpty()) return
-        val combinedText = selectedNotes.joinToString(separator = "\n\n---\n\n") { item ->
-            buildNoteExportText(resolveDisplayTitlePlain(context, item), item)
+        val selection = selectedNotes
+        val withText = selection.filter { it.hasExportableText }
+        if (withText.isEmpty()) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(context.getString(R.string.no_text_to_share)) }
+            return
         }
-        val subject = if (selectedNotes.size == 1) {
-            resolveDisplayTitlePlain(context, selectedNotes.first())
-        } else {
-            context.getString(R.string.notes_list_title)
+        coroutineScope.launch {
+            val combinedText = withContext(Dispatchers.Default) {
+                withText.joinToString(separator = "\n\n---\n\n") { item ->
+                    buildNoteExportText(resolveDisplayTitlePlain(context, item), item)
+                }
+            }
+            val subject = withText.singleOrNull()?.let { resolveDisplayTitlePlain(context, it) }
+                ?: context.getString(R.string.notes_list_title)
+            sharePreview = SharePreview(subject, combinedText, withText.size, selection.size)
         }
-        viewModel.clearSelection()
-        shareNoteText(context, subject, combinedText, context.getString(R.string.notes_action_share))
     }
 
     sheetNote?.let { note ->
         val displayTitle = resolveDisplayTitle(note)
-        val shareChooserTitle = stringResource(R.string.notes_action_share)
         NoteActionsBottomSheet(
             note = note,
             onDismiss = { sheetNote = null },
@@ -336,12 +417,12 @@ fun NotesListScreen(
             },
             onShare = {
                 sheetNote = null
-                shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note), shareChooserTitle)
+                shareNoteText(context, displayTitle, buildNoteExportText(displayTitle, note))
             },
             onCopy = {
                 sheetNote = null
-                clipboard.setText(AnnotatedString(buildNoteExportText(displayTitle, note)))
-                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                if (copyNoteText(context, buildNoteExportText(displayTitle, note)) &&
+                    Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
                     coroutineScope.launch {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
@@ -357,7 +438,7 @@ fun NotesListScreen(
             },
             onRetry = {
                 sheetNote = null
-                viewModel.retryNote(note)
+                reprocessingNote = note
             },
             onMoveToTrash = {
                 sheetNote = null
@@ -385,7 +466,7 @@ fun NotesListScreen(
     }
 
     Scaffold(
-        modifier = Modifier.adaptiveTopBarNestedScroll(scrollBehavior, compactHeight || isSearchActive || isSelectionMode),
+        modifier = Modifier.imePadding().adaptiveTopBarNestedScroll(scrollBehavior, compactHeight || isSearchActive || isSelectionMode),
         containerColor = cs.surface,
         snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
@@ -409,7 +490,8 @@ fun NotesListScreen(
                         searchQuery = searchQuery,
                         trashedCount = trashedCount,
                         canSelectNotes = allNotes.isNotEmpty() && !uiState.isRecording,
-                        canSearch = allNotes.isNotEmpty() || isSearchActive,
+                        canSearch = !recordingLocked && (allNotes.isNotEmpty() || isSearchActive),
+                        recordingLocked = recordingLocked,
                         reducedMotion = reducedMotion,
                         scrollBehavior = scrollBehavior,
                         searchFocusRequester = searchFocusRequester,
@@ -422,8 +504,8 @@ fun NotesListScreen(
                         onClearSearch = viewModel::clearSearch,
                         onSearchActionDone = { keyboard?.hide() },
                         onEnterSelectionMode = { viewModel.enterSelectionMode() },
-                        onTrashClick = onTrashClick,
-                        onSettingsClick = onSettingsClick
+                        onTrashClick = { if (!recordingLocked) onTrashClick() },
+                        onSettingsClick = { if (!recordingLocked) onSettingsClick() }
                     )
                 }
             }
@@ -493,11 +575,22 @@ fun NotesListScreen(
                             ) {
                                 FloatingRecordingTimerPill(
                                     durationMsFlow = viewModel.recordingDurationMs,
+                                    cloud = useCloud,
+                                    canTranscribe = canTranscribe,
                                     reducedMotion = reducedMotion,
                                     modifier = Modifier.padding(bottom = 8.dp)
                                 )
                             }
 
+                            recordingPreferences?.let { prefs ->
+                                val label = when {
+                                    prefs.effectiveInferenceMode == InferenceMode.CLOUD -> R.string.recording_mode_cloud
+                                    prefs.selectedLocalModelId.isNullOrBlank() -> R.string.recording_mode_audio_only
+                                    else -> R.string.recording_mode_local
+                                }
+                                Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                            }
                             RecordDock(
                                 isRecording = uiState.isRecording,
                                 expanded = fabExpanded,
@@ -604,17 +697,17 @@ fun NotesListScreen(
                     state = listState,
                     contentPadding = PaddingValues(
                         top = padding.calculateTopPadding() + spacing.small,
-                        bottom = padding.calculateBottomPadding() + spacing.extraLarge
+                        bottom = spacing.large
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())
                 ) {
                     if (pinnedNotes.isNotEmpty()) {
                         item(key = "section_pinned") {
                             NotesSectionHeader(
                                 title = stringResource(R.string.notes_section_pinned),
                                 count = pinnedNotes.size,
-                                modifier = noteListItemAnimation(reducedMotion)
+                                modifier = Modifier.noteListItemAnimation(this, reducedMotion || isSearchActive)
                             )
                         }
                         items(pinnedNotes, key = NoteUi::id) { note ->
@@ -628,20 +721,22 @@ fun NotesListScreen(
                                 onClick = {
                                     if (isSelectionMode) {
                                         viewModel.toggleNoteSelection(note.id)
-                                    } else {
+                                    } else if (!recordingLocked) {
                                         onNoteClick(note.id)
                                     }
                                 },
                                 onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    sheetNote = note
+                                    if (!recordingLocked) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        sheetNote = note
+                                    }
                                 },
-                                onPlayClick = { onPlayNoteClick(note.id) },
-                                onOpenSettings = onSettingsClick,
-                                onMoveToTrash = { onMoveNoteToTrash(note) },
-                                onPinToggle = { viewModel.togglePin(note.id, note.isPinned) },
-                                onRetry = { viewModel.retryNote(note) },
-                                modifier = noteListItemAnimation(reducedMotion),
+                                onPlayClick = { if (!recordingLocked) onPlayNoteClick(note.id) },
+                                onOpenSettings = { if (!recordingLocked) onSettingsClick() },
+                                onMoveToTrash = { if (!recordingLocked) onMoveNoteToTrash(note) },
+                                onPinToggle = { if (!recordingLocked) viewModel.togglePin(note.id, note.isPinned) },
+                                onRetry = { if (!recordingLocked) reprocessingNote = note },
+                                modifier = Modifier.noteListItemAnimation(this, reducedMotion || isSearchActive),
                                 processingStage = processingStages[note.id],
                                 highlightQuery = searchQuery
                             )
@@ -656,7 +751,7 @@ fun NotesListScreen(
                                 count = group.notes.size,
                                 modifier = Modifier
                                     .padding(top = topExtraPadding)
-                                    .then(noteListItemAnimation(reducedMotion))
+                                    .noteListItemAnimation(this, reducedMotion || isSearchActive)
                             )
                         }
                         items(group.notes, key = NoteUi::id) { note ->
@@ -670,20 +765,22 @@ fun NotesListScreen(
                                 onClick = {
                                     if (isSelectionMode) {
                                         viewModel.toggleNoteSelection(note.id)
-                                    } else {
+                                    } else if (!recordingLocked) {
                                         onNoteClick(note.id)
                                     }
                                 },
                                 onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    sheetNote = note
+                                    if (!recordingLocked) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        sheetNote = note
+                                    }
                                 },
-                                onPlayClick = { onPlayNoteClick(note.id) },
-                                onOpenSettings = onSettingsClick,
-                                onMoveToTrash = { onMoveNoteToTrash(note) },
-                                onPinToggle = { viewModel.togglePin(note.id, note.isPinned) },
-                                onRetry = { viewModel.retryNote(note) },
-                                modifier = noteListItemAnimation(reducedMotion),
+                                onPlayClick = { if (!recordingLocked) onPlayNoteClick(note.id) },
+                                onOpenSettings = { if (!recordingLocked) onSettingsClick() },
+                                onMoveToTrash = { if (!recordingLocked) onMoveNoteToTrash(note) },
+                                onPinToggle = { if (!recordingLocked) viewModel.togglePin(note.id, note.isPinned) },
+                                onRetry = { if (!recordingLocked) reprocessingNote = note },
+                                modifier = Modifier.noteListItemAnimation(this, reducedMotion || isSearchActive),
                                 processingStage = processingStages[note.id],
                                 highlightQuery = searchQuery
                             )

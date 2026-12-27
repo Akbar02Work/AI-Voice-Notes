@@ -43,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.voicenotes.R
+import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.data.ThemeMode
 import com.example.voicenotes.data.UserPreferences
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
@@ -398,7 +399,7 @@ private fun LaunchWelcomeContent(
                 modifier = revealModifier
             ) {
                 Text(stringResource(R.string.launch_welcome_title), style = MaterialTheme.typography.headlineMedium, color = cs.onBackground, textAlign = TextAlign.Center)
-                Text(stringResource(R.string.launch_welcome_subtitle), style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(stringResource(if (BuildConfig.CLOUD_API_BASE_URL.isBlank()) R.string.launch_welcome_subtitle_local else R.string.launch_welcome_subtitle), style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.weight(1f).heightIn(min = spacing.huge))
             Button(

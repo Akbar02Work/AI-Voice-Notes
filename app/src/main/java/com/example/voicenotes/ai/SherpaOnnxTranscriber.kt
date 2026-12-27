@@ -21,14 +21,14 @@ class SherpaOnnxTranscriber @Inject constructor(private val audioDecoder: Androi
     suspend fun transcribe(audioFile: File, installedModel: InstalledLocalModel): String = mutex.withLock {
         withContext(Dispatchers.Default) {
             try {
-                val recognizer = getOrLoadRecognizerLocked(installedModel)
                 val context = coroutineContext
                 // Offline transducers encode the whole stream at once, so cost and memory grow
                 // super-linearly with length. Decode in short segments cut at pauses instead.
                 val parts = mutableListOf<String>()
                 val segmenter = PcmSegmenter { pcm, sr ->
                     context.ensureActive()
-                    recognize(recognizer) { stream -> stream.acceptWaveform(pcm, sr) }
+                    if (isNearSilence(pcm, sr)) return@PcmSegmenter
+                    recognize(getOrLoadRecognizerLocked(installedModel)) { stream -> stream.acceptWaveform(pcm, sr) }
                         .takeIf { it.isNotEmpty() }
                         ?.let(parts::add)
                 }
@@ -38,7 +38,7 @@ class SherpaOnnxTranscriber @Inject constructor(private val audioDecoder: Androi
                 }
                 segmenter.flush()
                 val text = parts.joinToString(" ")
-                if (text.isBlank()) throw LocalInferenceException("No speech was recognized in the recording")
+                if (text.isBlank()) throw NoSpeechException()
                 text
             } catch (error: CancellationException) {
                 throw error
@@ -129,6 +129,19 @@ internal fun buildOfflineRecognizerConfig(
         modelConfig = modelConfig,
         decodingMethod = "greedy_search"
     )
+}
+
+// A decoder may emit words on digital silence. Ignore only segments with no 20 ms
+// window above -70 dBFS RMS, keeping quiet speech even after long pauses.
+internal fun isNearSilence(pcm: FloatArray, sampleRate: Int): Boolean {
+    val window = (sampleRate / 50).coerceAtLeast(1)
+    for (start in pcm.indices step window) {
+        val end = min(start + window, pcm.size)
+        var energy = 0.0
+        for (i in start until end) energy += pcm[i] * pcm[i]
+        if (energy > (end - start) * 1e-7) return false
+    }
+    return true
 }
 
 /**

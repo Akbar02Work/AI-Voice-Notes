@@ -114,6 +114,10 @@ internal fun OfflineProfilesSelector(
             onSelectLanguage = { selectedLanguageName = it.name }
         )
 
+        if (visibleStates.isNotEmpty() && visibleStates.none { it.isCompatible }) {
+            Text(stringResource(R.string.local_model_none_compatible), style = MaterialTheme.typography.bodyMedium)
+        }
+
         visibleStates.forEach { state ->
             val id = state.id
             val isSelected = id == resolvedSelectedId && state.isInstalled
@@ -166,14 +170,16 @@ private fun OfflineProfileCard(
     }
 
     val sizeLabel = formatByteSize(
-        if (state.isInstalled) profile.totalInstalledSizeBytes else state.remainingDownloadBytes
+        if (state.isInstalled) profile.asrArtifact.installedSizeBytes +
+            (if (state.hasSummaryModel) profile.llmArtifact.installedSizeBytes else 0L)
+        else state.remainingDownloadBytes
     )
     val downloadedLabel = formatByteSize(state.downloadedBytes)
-    val totalLabel = formatByteSize(profile.totalDownloadSizeBytes)
+    val totalLabel = formatByteSize(state.downloadTotalBytes)
     val etaSeconds = rememberDownloadEtaSeconds(
         isDownloading = state.status == LocalModelInstallStatus.DOWNLOADING,
         downloadedBytes = state.downloadedBytes,
-        totalBytes = profile.totalDownloadSizeBytes
+        totalBytes = state.downloadTotalBytes
     )
     val etaLabel = when {
         etaSeconds == null -> null
@@ -196,7 +202,9 @@ private fun OfflineProfileCard(
         LocalModelInstallStatus.INSTALLED -> stringResource(
             if (isSelected) R.string.setup_model_selected_status else R.string.setup_model_ready_status
         )
-        LocalModelInstallStatus.FAILED -> stringResource(R.string.local_model_failed, state.error.orEmpty())
+        LocalModelInstallStatus.FAILED -> stringResource(
+            if (state.error == "STORAGE") R.string.local_model_storage else R.string.local_model_failed
+        )
     }
 
     Surface(
@@ -219,33 +227,26 @@ private fun OfflineProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = stringResource(profile.nameRes),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.SemiBold
                     )
-                    // The language is already chosen by the tabs above; the badge marks the profile
-                    // that suits this device best instead of repeating it.
                     if (highlightPrimary) {
                         Surface(
                             shape = CircleShape,
                             color = cs.primaryContainer,
-                            contentColor = cs.onPrimaryContainer,
-                            modifier = Modifier.weight(1f, fill = false)
+                            contentColor = cs.onPrimaryContainer
                         ) {
                             Text(
                                 text = stringResource(R.string.offline_best_for_device),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -266,7 +267,7 @@ private fun OfflineProfileCard(
 
             // Concise human-friendly description (Speech recognition + AI summary)
             Text(
-                text = stringResource(profile.descriptionRes),
+                text = stringResource(if (profile.tier == OfflineTier.FAST && !state.hasSummaryModel) R.string.offline_fast_asr_desc else profile.descriptionRes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor.copy(alpha = 0.88f)
             )
@@ -432,6 +433,16 @@ private fun OfflineProfileCard(
                         }
                     }
                     LocalModelInstallStatus.INSTALLED -> {
+                        if (profile.tier == OfflineTier.FAST && !state.hasSummaryModel) {
+                            FilledTonalButton(
+                                onClick = onDownload,
+                                enabled = state.isCompatible,
+                                shape = AIVoiceNotesPillShape,
+                                modifier = Modifier.heightIn(min = 44.dp)
+                            ) {
+                                IconLabel(Icons.Default.Download, stringResource(R.string.offline_add_summary, formatByteSize(state.remainingDownloadBytes)), ButtonDefaults.IconSize)
+                            }
+                        }
                         if (!isSelected) {
                             FilledTonalButton(
                                 onClick = onSelect,

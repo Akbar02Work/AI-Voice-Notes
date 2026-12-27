@@ -1,0 +1,26 @@
+<resources>
+    <plurals name="details_trash_empty_count">
+        <item quantity="one">Удалить навсегда %1$d заметку вместе с аудио?</item>
+        <item quantity="few">Удалить навсегда %1$d заметки вместе с аудио?</item>
+        <item quantity="many">Удалить навсегда %1$d заметок вместе с аудио?</item>
+        <item quantity="other">Удалить навсегда %1$d заметки вместе с аудио?</item>
+    </plurals>
+    <string name="details_audio_missing">Аудиофайл недоступен. Сохранённый текст можно прочитать.</string>
+    <string name="details_summary_local">Создано на устройстве. Проверьте краткое содержание по расшифровке.</string>
+    <string name="details_summary_cloud">Обработано в облаке. Проверьте краткое содержание по расшифровке.</string>
+    <string name="details_summary_unknown">Проверьте краткое содержание по расшифровке.</string>
+    <string name="details_report_result">Пожаловаться на результат</string>
+    <string name="details_draft_body">Запись сохранена. Запустите обработку, когда будете готовы.</string>
+    <string name="details_expired">Срок хранения предыдущего облачного результата истёк. Запустите новую обработку.</string>
+    <string name="details_no_speech">В записи не обнаружена речь.</string>
+    <string name="details_setup_transcription">Настроить расшифровку</string>
+    <string name="details_contact_support">Связаться с поддержкой</string>
+    <string name="details_no_email_app">Почтовое приложение не найдено. Напишите на %1$s.</string>
+    <string name="details_custom_color_description">Свой цвет, %1$s</string>
+    <string name="details_summary_unavailable">Для этой заметки краткое содержание недоступно.</string>
+    <string name="details_audio_only">Аудио можно расшифровать позже.</string>
+    <string name="details_offline">Нет подключения к сети. Подключитесь к интернету и повторите обработку.</string>
+    <string name="details_cloud_pending">Облачная обработка ещё идёт. Проверьте результат позже.</string>
+    <string name="license_link_error">Не удалось открыть ссылку. Проверьте, установлен ли браузер.</string>
+    <string name="no_text_to_share">В выбранных заметках пока нет текста, которым можно поделиться.</string>
+</resources>

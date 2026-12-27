@@ -29,7 +29,8 @@ class GgufLocalLlmSummarizer @Inject constructor(
     override suspend fun summarize(transcript: String, llmModelFile: File?): AiSummary? {
         if (llmModelFile?.isFile != true || transcript.isBlank()) return null
         val boundedInput = prepareLocalLlmInput(transcript)
-        if (!hasEnoughContentForLlm(boundedInput)) return null
+        // Do not generate from a partial transcript: use the extractive fallback over all of it.
+        if (!canUseLocalLlm(boundedInput)) return null
         val language = detectSummaryLanguage(boundedInput)
 
         var model: LlamaModel? = null
@@ -61,7 +62,7 @@ class GgufLocalLlmSummarizer @Inject constructor(
             }
             val parsed = parseLocalLlmSummary(result.text, boundedInput, textProcessor)
             if (parsed == null) {
-                runCatching { Log.w(TAG, "Rejected/unparseable local LLM output: ${result.text.take(240)}") }
+                runCatching { Log.w(TAG, "Rejected ungrounded or unparseable local LLM output") }
             }
             return parsed
         } finally {
@@ -75,6 +76,9 @@ class GgufLocalLlmSummarizer @Inject constructor(
         const val MAX_OUTPUT_TOKENS = 110
     }
 }
+
+internal fun canUseLocalLlm(text: String): Boolean =
+    text.length <= MAX_INPUT_CHARS && hasEnoughContentForLlm(text) && !containsNegation(text)
 
 internal fun hasEnoughContentForLlm(text: String): Boolean {
     var words = 0
@@ -110,16 +114,8 @@ internal fun detectSummaryLanguage(text: String): SummaryLanguage {
     }
 }
 
-internal fun prepareLocalLlmInput(transcript: String, maxChars: Int = 3_000): String {
-    val normalized = transcript.trim().replace(WHITESPACE_REGEX, " ")
-    if (normalized.length <= maxChars) return normalized
-    val headBudget = (maxChars * 60) / 100
-    val tailBudget = maxChars - headBudget - 5
-    val head = normalized.take(headBudget + 1).substringBeforeLast(' ', normalized.take(headBudget)).trimEnd()
-    val tailRaw = normalized.takeLast(tailBudget + 1)
-    val tail = tailRaw.substringAfter(' ', tailRaw.takeLast(tailBudget)).trimStart()
-    return "$head ... $tail"
-}
+internal fun prepareLocalLlmInput(transcript: String): String =
+    transcript.trim().replace(WHITESPACE_REGEX, " ")
 
 internal fun buildLocalSummarySystemPrompt(language: SummaryLanguage): String = when (language) {
     SummaryLanguage.RU ->
@@ -205,8 +201,9 @@ private fun finalizeLocalSummary(
 ): AiSummary? {
     val cleanSummary = sanitizeSummary(rawSummary) ?: return null
     if (!isSummaryGrounded(cleanSummary, transcript)) return null
-    val cleanTitle = rawTitle?.let(::sanitizeTitle)
-        ?: textProcessor.createTitle(cleanSummary, cleanSummary, maxWords = MAX_TITLE_WORDS)
+    val cleanTitle = rawTitle?.let(::sanitizeTitle)?.takeIf { title ->
+        hasSupportedNumbers(title, transcript) && hasGroundedTitle(title, transcript)
+    } ?: textProcessor.createTitle(cleanSummary, cleanSummary, maxWords = MAX_TITLE_WORDS)
     return AiSummary(title = cleanTitle, summary = cleanSummary)
 }
 
@@ -214,6 +211,8 @@ private fun finalizeLocalSummary(
  * Rejects hallucinated expansions or off-topic essays from small on-device models.
  */
 internal fun isSummaryGrounded(summary: String, transcript: String): Boolean {
+    if (!hasSupportedNumbers(summary, transcript)) return false
+    if (containsNegation(summary) || containsNegation(transcript)) return false
     val maxAllowedLen = maxOf(transcript.length + 45, (transcript.length * 130) / 100)
     if (summary.length > maxAllowedLen) return false
 
@@ -225,6 +224,21 @@ internal fun isSummaryGrounded(summary: String, transcript: String): Boolean {
 
     val matched = summaryStems.count { it in sourceStems }
     return matched * 100 >= summaryStems.size * MIN_GROUNDING_PERCENT
+}
+
+private fun containsNegation(text: String): Boolean =
+    NEGATION.containsMatchIn(text) || CONTRACTION_NEGATION.containsMatchIn(text)
+
+private fun hasSupportedNumbers(candidate: String, transcript: String): Boolean {
+    val sourceNumbers = NUMBER_TOKEN.findAll(transcript).map { it.value }.toSet()
+    return NUMBER_TOKEN.findAll(candidate).all { it.value in sourceNumbers }
+}
+
+private fun hasGroundedTitle(title: String, transcript: String): Boolean {
+    val titleStems = extractContentStems(title)
+    if (titleStems.isEmpty()) return title.lowercase() in transcript.lowercase()
+    val sourceStems = extractContentStems(transcript)
+    return titleStems.count { it in sourceStems } * 100 >= titleStems.size * MIN_GROUNDING_PERCENT
 }
 
 private fun extractContentStems(text: String): Set<String> {
@@ -314,9 +328,13 @@ private fun containsCjk(text: String): Boolean = text.any { ch ->
     (code in 0x4E00..0x9FFF) || (code in 0x3400..0x4DBF) || (code in 0x3040..0x30FF)
 }
 
+private const val MAX_INPUT_CHARS = 3_000
 private const val MAX_TITLE_WORDS = 5
 private const val MAX_TITLE_CHARS = 56
 private const val MIN_GROUNDING_PERCENT = 30
+private val NUMBER_TOKEN = Regex("""\d+(?:[.,:]\d+)*""")
+private val NEGATION = Regex("""(?iu)(?<![\p{L}\p{N}])(?:не|нет|ни|без|not|no|never|without|n't)(?![\p{L}\p{N}])""")
+private val CONTRACTION_NEGATION = Regex("""(?iu)\p{L}+n['’]t(?![\p{L}\p{N}])""")
 private val WHITESPACE_REGEX = Regex("""\s+""")
 private val CODE_FENCE_START = Regex("""^```[a-zA-Z0-9_-]*\s*""")
 private val CODE_FENCE_END = Regex("""\s*```$""")

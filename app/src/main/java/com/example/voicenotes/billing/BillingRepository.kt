@@ -15,8 +15,8 @@ import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
 import com.example.voicenotes.ai.CloudAiService
-import com.example.voicenotes.ai.InferenceMode
 import com.example.voicenotes.data.UserPreferencesRepository
+import com.example.voicenotes.network.CloudSubscriptionInactiveException
 import com.example.voicenotes.util.AppError
 import com.example.voicenotes.util.ErrorHandler
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,6 +34,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+/** Serializes Play snapshots and session changes with purchase callbacks. */
+internal class PurchaseCoordinator {
+    private val mutex = Mutex()
+    suspend fun <T> run(block: suspend () -> T): T = mutex.withLock { block() }
+}
+
+internal fun canClearAfterEmptyPlayQuery(hasPendingPurchase: Boolean, status: PurchaseStatus): Boolean =
+    !hasPendingPurchase && status !is PurchaseStatus.Working && status !is PurchaseStatus.Activating &&
+        status !is PurchaseStatus.Pending && status !is PurchaseStatus.ActivationFailed &&
+        status !is PurchaseStatus.PurchaseUncertain
 
 /** What the paywall can offer right now. */
 sealed interface PaywallCatalogState {
@@ -65,6 +76,8 @@ sealed interface PurchaseStatus {
     data object Activated : PurchaseStatus
     data object NothingToRestore : PurchaseStatus
     data object BillingFailed : PurchaseStatus
+    /** The Play purchase screen returned an error; verify ownership before buying again. */
+    data object PurchaseUncertain : PurchaseStatus
     /** Paid, but the server could not activate it yet; the purchase is retried on next launch. */
     data class ActivationFailed(val error: AppError) : PurchaseStatus
 }
@@ -85,7 +98,8 @@ class BillingRepository @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectMutex = Mutex()
-    private val activationMutex = Mutex()
+    private val catalogMutex = Mutex()
+    private val purchaseCoordinator = PurchaseCoordinator()
 
     private val _catalog = MutableStateFlow<PaywallCatalogState>(PaywallCatalogState.Loading)
     val catalog: StateFlow<PaywallCatalogState> = _catalog.asStateFlow()
@@ -100,13 +114,13 @@ class BillingRepository @Inject constructor(
     private val purchasesListener = PurchasesUpdatedListener { result, purchases ->
         when (result.responseCode) {
             BillingResponseCode.OK -> scope.launch {
-                handlePurchases(purchases.orEmpty(), userInitiated = true)
+                purchaseCoordinator.run { handlePurchases(purchases.orEmpty(), userInitiated = true) }
             }
             BillingResponseCode.USER_CANCELED -> _purchaseStatus.value = PurchaseStatus.Idle
             BillingResponseCode.ITEM_ALREADY_OWNED -> restorePurchases()
             else -> {
-                Log.w(TAG, "Purchase failed: ${result.responseCode} ${result.debugMessage}")
-                _purchaseStatus.value = PurchaseStatus.BillingFailed
+                Log.w(TAG, "Purchase failed: ${result.responseCode}")
+                _purchaseStatus.value = PurchaseStatus.PurchaseUncertain
             }
         }
     }
@@ -119,24 +133,28 @@ class BillingRepository @Inject constructor(
 
     /** Loads the plans for the paywall. Safe to call repeatedly. */
     fun loadCatalog() {
-        scope.launch {
+        scope.launch { catalogMutex.withLock {
             if (!cloudAiService.isConfigured) {
                 _catalog.value = PaywallCatalogState.Unavailable(
                     PaywallCatalogState.Unavailable.Reason.CLOUD_NOT_CONFIGURED
                 )
-                return@launch
+                return@withLock
             }
             if (_catalog.value !is PaywallCatalogState.Ready) {
                 _catalog.value = PaywallCatalogState.Loading
             }
             _catalog.value = queryCatalog()
-        }
+        } }
     }
 
     /** Opens Google Play's purchase screen for [plan]. Call from the main thread. */
     fun launchPurchase(activity: Activity, plan: PaywallPlan) {
         val details = productDetails
-        if (details == null || !billingClient.isReady) {
+        val stillOffered = (_catalog.value as? PaywallCatalogState.Ready)?.plans?.any {
+            it.basePlanId == plan.basePlanId && it.offerToken == plan.offerToken
+        } == true
+        val tokenInDetails = details?.subscriptionOfferDetails.orEmpty().any { it.offerToken == plan.offerToken }
+        if (details == null || !billingClient.isReady || !stillOffered || !tokenInDetails) {
             _purchaseStatus.value = PurchaseStatus.BillingFailed
             loadCatalog()
             return
@@ -154,7 +172,7 @@ class BillingRepository @Inject constructor(
             .build()
         val result = billingClient.launchBillingFlow(activity, params)
         if (result.responseCode != BillingResponseCode.OK) {
-            Log.w(TAG, "launchBillingFlow failed: ${result.responseCode} ${result.debugMessage}")
+            Log.w(TAG, "launchBillingFlow failed: ${result.responseCode}")
             if (result.responseCode == BillingResponseCode.ITEM_ALREADY_OWNED) {
                 restorePurchases()
             } else {
@@ -165,45 +183,56 @@ class BillingRepository @Inject constructor(
 
     /** "Restore purchases": finds an existing subscription on this Google account. */
     fun restorePurchases() {
-        scope.launch {
-            _purchaseStatus.value = PurchaseStatus.Working
+        val previous = _purchaseStatus.value
+        _purchaseStatus.value = PurchaseStatus.Working
+        scope.launch { purchaseCoordinator.run {
             val purchases = queryActivePurchases()
             if (purchases == null) {
-                _purchaseStatus.value = PurchaseStatus.BillingFailed
-                return@launch
+                _purchaseStatus.value = when (previous) {
+                    is PurchaseStatus.ActivationFailed, PurchaseStatus.Pending, PurchaseStatus.PurchaseUncertain -> previous
+                    else -> PurchaseStatus.BillingFailed
+                }
+                return@run
             }
             if (purchases.none { it.isCloudSubscription() }) {
-                _purchaseStatus.value = PurchaseStatus.NothingToRestore
-                return@launch
+                _purchaseStatus.value = when (previous) {
+                    is PurchaseStatus.ActivationFailed, PurchaseStatus.Pending -> previous
+                    else -> PurchaseStatus.NothingToRestore
+                }
+                return@run
             }
             handlePurchases(purchases, userInitiated = true)
-        }
+        } }
     }
 
     /**
-     * Called once per app launch. Reconnects a subscription after a reinstall and finishes
+     * Called when the activity resumes. Reconnects a subscription after a reinstall and finishes
      * activation of a purchase the server could not verify earlier. Silent on failure.
      */
     fun syncPurchases() {
-        scope.launch {
-            if (!cloudAiService.isConfigured) return@launch
-            val purchases = queryActivePurchases() ?: return@launch
-            val savedToken = userPreferences.getPreferences().cloudPurchaseToken
+        scope.launch { purchaseCoordinator.run {
+            if (!cloudAiService.isConfigured) return@run
+            val purchases = queryActivePurchases() ?: return@run
             val needsActivation = purchases.filter {
                 it.isCloudSubscription() &&
-                    it.purchaseState == Purchase.PurchaseState.PURCHASED &&
-                    (!it.isAcknowledged || it.purchaseToken != savedToken)
+                    it.purchaseState == Purchase.PurchaseState.PURCHASED
             }
             if (needsActivation.isNotEmpty()) {
                 handlePurchases(needsActivation, userInitiated = false)
+            } else if (canClearAfterEmptyPlayQuery(
+                    purchases.any { it.isCloudSubscription() && it.purchaseState == Purchase.PurchaseState.PENDING },
+                    _purchaseStatus.value
+                )) {
+                // Do not let an older query erase a purchase being completed or pending.
+                userPreferences.clearCloudSession()
             }
-        }
+        } }
     }
 
     /** Lets the UI clear a finished status after showing it. */
     fun acknowledgeStatus() {
         val current = _purchaseStatus.value
-        if (current !is PurchaseStatus.Working && current !is PurchaseStatus.Activating) {
+        if (current is PurchaseStatus.Activated || current is PurchaseStatus.NothingToRestore || current is PurchaseStatus.BillingFailed) {
             _purchaseStatus.value = PurchaseStatus.Idle
         }
     }
@@ -221,22 +250,22 @@ class BillingRepository @Inject constructor(
             }
             return
         }
-        activationMutex.withLock {
+        run {
             if (userInitiated) _purchaseStatus.value = PurchaseStatus.Activating
             try {
                 // The backend verifies and acknowledges the purchase with Google.
-                cloudAiService.authenticate(
+                val session = cloudAiService.authenticate(
                     purchaseToken = subscription.purchaseToken,
                     productId = SubscriptionCatalog.PRODUCT_ID
                 )
+                if (!session.quota.isActive) throw CloudSubscriptionInactiveException(status = session.quota.status)
                 if (userInitiated) {
-                    userPreferences.setInferenceMode(InferenceMode.CLOUD)
                     _purchaseStatus.value = PurchaseStatus.Activated
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Cloud activation failed", e)
+                Log.w(TAG, "Cloud activation failed")
                 if (userInitiated) {
                     _purchaseStatus.value = PurchaseStatus.ActivationFailed(ErrorHandler.fromException(e))
                 }
@@ -266,7 +295,7 @@ class BillingRepository @Inject constructor(
             }
         }
         if (result.responseCode != BillingResponseCode.OK) {
-            Log.w(TAG, "queryProductDetails failed: ${result.responseCode} ${result.debugMessage}")
+            Log.w(TAG, "queryProductDetails failed: ${result.responseCode}")
             return PaywallCatalogState.Unavailable(PaywallCatalogState.Unavailable.Reason.ERROR)
         }
         productDetails = details
@@ -290,7 +319,7 @@ class BillingRepository @Inject constructor(
             }
         }
         if (result.responseCode != BillingResponseCode.OK) {
-            Log.w(TAG, "queryPurchases failed: ${result.responseCode} ${result.debugMessage}")
+            Log.w(TAG, "queryPurchases failed: ${result.responseCode}")
             return null
         }
         return purchases
@@ -305,12 +334,13 @@ class BillingRepository @Inject constructor(
                 }
 
                 override fun onBillingServiceDisconnected() {
-                    // Auto service reconnection is enabled; the next call reconnects.
+                    if (cont.isActive) cont.resume(BillingResult.newBuilder()
+                        .setResponseCode(BillingResponseCode.SERVICE_DISCONNECTED).build())
                 }
             })
         }
         if (result.responseCode != BillingResponseCode.OK) {
-            Log.w(TAG, "Billing setup failed: ${result.responseCode} ${result.debugMessage}")
+            Log.w(TAG, "Billing setup failed: ${result.responseCode}")
         }
         result.responseCode == BillingResponseCode.OK
     }

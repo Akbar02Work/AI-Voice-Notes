@@ -54,13 +54,11 @@ internal fun resolveDisplayTitlePlain(context: Context, note: NoteUi): String =
     }
 
 @Composable
-private fun resolveNoteDurationText(note: NoteUi): String? {
-    val durationMs = note.durationMs
+private fun resolveNoteDurationText(durationMs: Long?): String? {
     return when {
         durationMs != null && AudioDurationCache.isUnderShortDurationThreshold(durationMs) ->
             stringResource(R.string.note_duration_under_second)
         durationMs != null && durationMs > 0L -> formatAudioDuration(durationMs)
-        !note.formattedDuration.isNullOrBlank() -> note.formattedDuration
         else -> null
     }
 }
@@ -112,7 +110,14 @@ private const val SEARCH_TRAILING_CHARS = 100
 
 private enum class FailureCategory { LOCAL_MODEL, CLOUD_QUOTA, CLOUD_SUBSCRIPTION, CLOUD_AUDIO_TOO_LONG, GENERIC }
 
-private fun classifyFailureDetail(detail: String): FailureCategory {
+private fun classifyFailureDetail(detail: String, code: String? = null): FailureCategory {
+    if (code != null) return when (code) {
+        "LOCAL_MODEL" -> FailureCategory.LOCAL_MODEL
+        "CLOUD_QUOTA" -> FailureCategory.CLOUD_QUOTA
+        "CLOUD_INACTIVE" -> FailureCategory.CLOUD_SUBSCRIPTION
+        "CLOUD_LIMIT" -> FailureCategory.CLOUD_AUDIO_TOO_LONG
+        else -> FailureCategory.GENERIC
+    }
     val lower = detail.lowercase()
     return when {
         lower.contains("quota") || lower.contains("квот") -> FailureCategory.CLOUD_QUOTA
@@ -153,6 +158,12 @@ fun NoteListCard(
     val spacing = MaterialTheme.spacing
     val cs = MaterialTheme.colorScheme
     val displayTitle = resolveDisplayTitle(note)
+    // LazyColumn disposes this work when a card leaves the viewport.
+    val audioInfo by produceState<AudioDurationCache.AudioInfo?>(null, note.audioPath) {
+        value = null
+        value = AudioDurationCache.inspect(note.audioPath)
+    }
+    val hasAudio = audioInfo != null
     val highlightStyle = SpanStyle(background = cs.tertiaryContainer, color = cs.onTertiaryContainer)
     val bg by animateColorAsState(
         targetValue = when {
@@ -184,7 +195,7 @@ fun NoteListCard(
     val shape = MaterialTheme.shapes.medium
     val longClickLabel = stringResource(R.string.cd_note_more_actions)
     val baseTime = if (showShortTimeOnly && note.formattedTime.isNotBlank()) note.formattedTime else note.formattedDate
-    val durationText = resolveNoteDurationText(note)
+    val durationText = resolveNoteDurationText(audioInfo?.durationMs)
     val metaText = if (!durationText.isNullOrBlank()) "$baseTime · $durationText" else baseTime
     val textMaxLines = if (cardDensity == NoteCardDensity.DETAILED) 2 else 1
 
@@ -220,7 +231,7 @@ fun NoteListCard(
                 Text(
                     text = highlightMatches(displayTitle, highlightQuery, highlightStyle),
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = textMaxLines,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
 
@@ -265,7 +276,7 @@ fun NoteListCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.CloudOff,
+                                imageVector = if (note.processingErrorCode == "OFFLINE") Icons.Default.CloudOff else Icons.Default.Mic,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                                 tint = secondaryTextColor
@@ -281,13 +292,17 @@ fun NoteListCard(
                     }
                     NoteStatus.FAILED -> {
                         val detail = note.processingErrorDetail.trim()
-                        val category = classifyFailureDetail(detail)
+                        val category = classifyFailureDetail(detail, note.processingErrorCode)
                         val failureText = when (category) {
                             FailureCategory.LOCAL_MODEL -> stringResource(R.string.note_error_short_local_model)
                             FailureCategory.CLOUD_QUOTA -> stringResource(R.string.note_error_short_cloud_quota)
                             FailureCategory.CLOUD_SUBSCRIPTION -> stringResource(R.string.note_error_short_cloud_subscription)
                             FailureCategory.CLOUD_AUDIO_TOO_LONG -> stringResource(R.string.note_error_short_cloud_too_long)
-                            FailureCategory.GENERIC -> detail.ifBlank { stringResource(R.string.note_status_failed) }
+                            FailureCategory.GENERIC -> stringResource(when (note.processingErrorCode) {
+                                "NO_SPEECH" -> R.string.details_no_speech
+                                "MISSING_AUDIO" -> R.string.error_audio_file_missing
+                                else -> R.string.note_status_failed
+                            })
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -302,11 +317,22 @@ fun NoteListCard(
                             Text(
                                 text = failureText,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = cs.error,
-                                maxLines = textMaxLines,
-                                overflow = TextOverflow.Ellipsis
+                                color = cs.error
                             )
                         }
+                    }
+                }
+
+                if (!isSelectionMode && (note.status == NoteStatus.FAILED || note.status == NoteStatus.DRAFT)) {
+                    val setup = note.status == NoteStatus.FAILED &&
+                        classifyFailureDetail(note.processingErrorDetail, note.processingErrorCode) == FailureCategory.LOCAL_MODEL &&
+                        onOpenSettings != null
+                    TextButton(onClick = if (setup) onOpenSettings!! else onRetry) {
+                        Text(stringResource(when {
+                            setup -> R.string.details_setup_transcription
+                            note.processingErrorCode == "AUDIO_ONLY" -> R.string.process_recording
+                            else -> R.string.note_action_retry
+                        }))
                     }
                 }
 
@@ -355,7 +381,7 @@ fun NoteListCard(
             } else {
                 when (note.status) {
                     NoteStatus.SYNCED, NoteStatus.PROCESSING -> {
-                        if (onPlayClick != null) {
+                        if (onPlayClick != null && hasAudio) {
                             val playDesc = stringResource(R.string.cd_note_play)
                             val playBg = if (note.isPinned) {
                                 cs.onSecondaryContainer.copy(alpha = 0.14f)
@@ -382,46 +408,10 @@ fun NoteListCard(
                             }
                         }
                     }
-                    NoteStatus.DRAFT -> {
-                        CompactRetryIconButton(
-                            onClick = onRetry,
-                            containerColor = cs.surfaceContainerHighest,
-                            contentColor = cs.primary
-                        )
-                    }
-                    NoteStatus.FAILED -> {
-                        val category = classifyFailureDetail(note.processingErrorDetail.trim())
-                        val showSetup = onOpenSettings != null && (
-                            category == FailureCategory.LOCAL_MODEL ||
-                                category == FailureCategory.CLOUD_QUOTA ||
-                                category == FailureCategory.CLOUD_SUBSCRIPTION
-                            )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (showSetup) {
-                                TextButton(
-                                    onClick = onOpenSettings!!,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.heightIn(min = 40.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.note_action_setup),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                                CompactRetryIconButton(
-                                    onClick = onRetry,
-                                    containerColor = cs.surfaceContainerHighest,
-                                    contentColor = cs.onSurfaceVariant
-                                )
-                            } else {
-                                CompactRetryIconButton(
-                                    onClick = onRetry,
-                                    containerColor = cs.surfaceContainerHighest,
-                                    contentColor = cs.primary
-                                )
+                    NoteStatus.DRAFT, NoteStatus.FAILED -> {
+                        if (onPlayClick != null && hasAudio) {
+                            FilledTonalIconButton(onClick = onPlayClick, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Default.PlayArrow, stringResource(R.string.cd_note_play))
                             }
                         }
                     }
@@ -601,7 +591,7 @@ internal fun SwipeableNoteCard(
 
 internal fun buildNoteExportText(displayTitle: String, note: NoteUi): String = buildString {
     append(displayTitle.trim())
-    if (note.summary.isNotBlank() && note.status == NoteStatus.SYNCED) {
+    if (note.hasSummary && note.summary.trim() != note.rawText.trim()) {
         append("\n\n")
         append(note.summary.trim())
     }

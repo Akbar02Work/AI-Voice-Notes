@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -43,7 +44,6 @@ import com.example.voicenotes.billing.SubscriptionPeriod
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
 import com.example.voicenotes.ui.theme.spacing
 import com.example.voicenotes.util.ErrorHandler
-import com.example.voicenotes.util.openExternalUrl
 
 /**
  * Cloud Premium paywall. Prices and the free trial come from Google Play; nothing is
@@ -62,10 +62,12 @@ fun CloudPaywallSheet(
     val cs = MaterialTheme.colorScheme
     val spacing = MaterialTheme.spacing
     val context = LocalContext.current
+    val openDocument = rememberLegalDocumentOpener()
     val catalog by viewModel.catalog.collectAsStateWithLifecycle()
     val status by viewModel.purchaseStatus.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    var askCloudConsent by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         viewModel.clearStatus()
         viewModel.load()
@@ -73,7 +75,7 @@ fun CloudPaywallSheet(
     LaunchedEffect(status) {
         if (status is PurchaseStatus.Activated) {
             viewModel.clearStatus()
-            onActivated()
+            askCloudConsent = true
         }
     }
 
@@ -84,6 +86,13 @@ fun CloudPaywallSheet(
     var selectedBasePlan by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = plans.firstOrNull { it.basePlanId == selectedBasePlan } ?: yearly ?: monthly
     val savings = SubscriptionCatalog.yearlySavingsPercent(monthly, yearly)
+
+    if (askCloudConsent) {
+        CloudConsentDialog(
+            onDismiss = { askCloudConsent = false; onDismiss() },
+            onEnable = { askCloudConsent = false; onActivated() }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -143,7 +152,8 @@ fun CloudPaywallSheet(
                         color = cs.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    if (state.reason == PaywallCatalogState.Unavailable.Reason.ERROR) {
+                    if (state.reason == PaywallCatalogState.Unavailable.Reason.ERROR ||
+                        state.reason == PaywallCatalogState.Unavailable.Reason.BILLING_UNAVAILABLE) {
                         TextButton(onClick = viewModel::load, shape = AIVoiceNotesPillShape) {
                             Text(stringResource(R.string.paywall_retry))
                         }
@@ -167,7 +177,7 @@ fun CloudPaywallSheet(
                     }
 
                     val chosen = selected
-                    if (chosen != null) {
+                    if (chosen != null && status !is PurchaseStatus.Pending && status !is PurchaseStatus.ActivationFailed && status !is PurchaseStatus.PurchaseUncertain) {
                         Button(
                             onClick = { context.findActivity()?.let { viewModel.purchase(it, chosen) } },
                             enabled = !busy,
@@ -183,7 +193,7 @@ fun CloudPaywallSheet(
                             } else {
                                 Text(
                                     text = chosen.freeTrialDays?.let {
-                                        stringResource(R.string.paywall_cta_trial, it)
+                                        pluralStringResource(R.plurals.paywall_cta_trial, it, it)
                                     } ?: stringResource(R.string.paywall_cta_subscribe),
                                     style = MaterialTheme.typography.titleMedium
                                 )
@@ -212,25 +222,23 @@ fun CloudPaywallSheet(
                 )
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val privacyUrl = stringResource(R.string.legal_privacy_url)
                 val termsUrl = stringResource(R.string.legal_terms_url)
-                TextButton(onClick = { openExternalUrl(context, privacyUrl) }) {
+                TextButton(onClick = { openDocument(privacyUrl) }) {
                     Text(stringResource(R.string.paywall_privacy_link), style = MaterialTheme.typography.labelMedium)
                 }
-                Text("·", color = cs.onSurfaceVariant)
-                TextButton(onClick = { openExternalUrl(context, termsUrl) }) {
+                TextButton(onClick = { openDocument(termsUrl) }) {
                     Text(stringResource(R.string.paywall_terms_link), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (catalog !is PaywallCatalogState.Unavailable ||
                     (catalog as PaywallCatalogState.Unavailable).reason != PaywallCatalogState.Unavailable.Reason.CLOUD_NOT_CONFIGURED
@@ -332,7 +340,7 @@ private fun PaywallPlanCard(
                 }
                 plan.freeTrialDays?.let { days ->
                     Text(
-                        text = stringResource(R.string.paywall_trial_included, days),
+                        text = pluralStringResource(R.plurals.paywall_trial_included, days, days),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.primary
                     )
@@ -352,14 +360,14 @@ private fun renewalTerms(plan: PaywallPlan): String {
         plan.formattedPrice
     )
     return plan.freeTrialDays?.let { days ->
-        stringResource(R.string.paywall_terms_trial, days, periodPrice)
+        pluralStringResource(R.plurals.paywall_terms_trial, days, days, periodPrice)
     } ?: stringResource(R.string.paywall_terms, periodPrice)
 }
 
 private fun unavailableMessage(reason: PaywallCatalogState.Unavailable.Reason): Int = when (reason) {
     PaywallCatalogState.Unavailable.Reason.CLOUD_NOT_CONFIGURED -> R.string.paywall_unavailable_cloud
     PaywallCatalogState.Unavailable.Reason.BILLING_UNAVAILABLE -> R.string.paywall_unavailable_billing
-    PaywallCatalogState.Unavailable.Reason.NO_PLANS -> R.string.paywall_unavailable_plans
+    PaywallCatalogState.Unavailable.Reason.NO_PLANS -> R.string.billing_no_supported_plans
     PaywallCatalogState.Unavailable.Reason.ERROR -> R.string.paywall_unavailable_error
 }
 
@@ -368,6 +376,7 @@ private fun statusMessage(status: PurchaseStatus, context: Context): String? = w
     PurchaseStatus.Activating -> context.getString(R.string.paywall_status_activating)
     PurchaseStatus.NothingToRestore -> context.getString(R.string.paywall_status_nothing_to_restore)
     PurchaseStatus.BillingFailed -> context.getString(R.string.paywall_status_billing_failed)
+    PurchaseStatus.PurchaseUncertain -> context.getString(R.string.billing_purchase_uncertain)
     is PurchaseStatus.ActivationFailed -> context.getString(
         R.string.paywall_status_activation_failed,
         ErrorHandler.getLocalizedMessage(context, status.error)

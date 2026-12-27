@@ -87,22 +87,24 @@ internal fun NoteActionsBottomSheet(
                 label = stringResource(R.string.notes_action_rename),
                 onClick = onRename
             )
-            SheetActionItem(
-                icon = Icons.Outlined.Share,
-                label = stringResource(R.string.notes_action_share),
-                onClick = onShare
-            )
-            SheetActionItem(
-                icon = Icons.Outlined.ContentCopy,
-                label = stringResource(R.string.notes_action_copy),
-                onClick = onCopy
-            )
-            SheetActionItem(
-                icon = Icons.Outlined.FileDownload,
-                label = stringResource(R.string.note_details_action_export_txt),
-                onClick = onExport
-            )
-            reprocessLabelRes(note.status)?.let { labelRes ->
+            if (note.hasExportableText) {
+                SheetActionItem(
+                    icon = Icons.Outlined.Share,
+                    label = stringResource(R.string.notes_action_share),
+                    onClick = onShare
+                )
+                SheetActionItem(
+                    icon = Icons.Outlined.ContentCopy,
+                    label = stringResource(R.string.notes_action_copy),
+                    onClick = onCopy
+                )
+                SheetActionItem(
+                    icon = Icons.Outlined.FileDownload,
+                    label = stringResource(R.string.note_details_action_export_txt),
+                    onClick = onExport
+                )
+            }
+            reprocessLabelRes(note)?.let { labelRes ->
                 SheetActionItem(
                     icon = Icons.Default.Refresh,
                     label = stringResource(labelRes),

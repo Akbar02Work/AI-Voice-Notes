@@ -1,0 +1,26 @@
+AI Voice Notes — Terms of Use
+Updated: December 13, 2026
+
+Service
+AI Voice Notes is provided by Akbar Azizov, an individual developer in Uzbekistan. The app records voice notes. On-device transcription and summaries are free when a compatible model is installed; you may also keep audio without processing. Cloud AI is optional and requires an eligible subscription. Availability depends on your device, network, subscription and service configuration.
+
+Cloud subscription and trial
+Cloud AI Premium Standard is offered through Google Play as monthly or yearly subscriptions where available. Google Play shows the actual price, billing interval, offer eligibility and any trial duration before purchase. If offered, the trial includes 45 minutes total; after it ends, the paid subscription starts automatically unless cancelled before the trial ends. The paid allowance is 400 minutes per month; recordings can be up to 30 minutes. The app shows your available quota. Trial and plan availability can vary.
+
+Renewal, cancellation and refunds
+Subscriptions renew automatically at the price and interval shown by Google Play until cancelled. Manage or cancel in Google Play under Payments & subscriptions. Cancellation generally takes effect at the end of the current paid period; removing the app does not cancel a subscription. Google Play refund rules and applicable consumer rights apply. Contact Akbar02work@gmail.com for help.
+
+Processing and minutes
+Cloud processing sends your recording to the service and its configured providers. A new processing request may use additional quota; review the confirmation shown in the app. A failed operation may have its quota returned when the server confirms the refund. Do not assume a refund until the app or service confirms it. An expired cached result can require a new request and further quota. Local processing does not use cloud minutes.
+
+Your content and AI results
+You retain rights to your content and are responsible for having permission to record and process it. Automated transcripts, titles and summaries can be inaccurate; check important details against the recording. Do not rely on them as professional advice. You can report an unwanted AI result in the app when the reporting service is available.
+
+Storage and privacy
+Local notes can be lost when the app is uninstalled or the device changes because Android backup excludes app notes and recordings. Export important content. Cloud data handling, providers, retention and deletion requests are described in the Privacy Policy: https://www.akbar02work.com/legal/voicenotes/privacy.html.
+
+Use and availability
+Do not use the service unlawfully, interfere with it, or bypass access and usage limits. Cloud processing depends on third-party providers and may be interrupted. Offline processing requires a compatible device and downloaded models. Features and offers may change, subject to applicable law.
+
+Contact and rights
+Questions: Akbar02work@gmail.com. Nothing in these terms limits mandatory consumer rights. These terms may be updated; the date indicates the latest revision.

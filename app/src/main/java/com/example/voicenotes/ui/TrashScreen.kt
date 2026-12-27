@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,7 +137,7 @@ fun TrashScreen(
             containerColor = cs.surfaceContainer,
             icon = { Icon(Icons.Outlined.DeleteForever, null, tint = cs.error) },
             title = { Text(stringResource(R.string.trash_empty_dialog_title)) },
-            text = { Text(stringResource(R.string.trash_empty_dialog_message)) },
+            text = { Text(pluralStringResource(R.plurals.details_trash_empty_count, trashedNotes.size, trashedNotes.size)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -300,31 +301,31 @@ private fun TrashedNoteCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = spacing.extraSmall),
-                horizontalArrangement = Arrangement.spacedBy(spacing.small)
+                verticalArrangement = Arrangement.spacedBy(spacing.small)
             ) {
                 FilledTonalButton(
                     onClick = onRestore,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = AIVoiceNotesPillShape
                 ) {
                     Icon(Icons.Default.Restore, null, Modifier.size(ButtonDefaults.IconSize))
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.trash_action_restore), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.trash_action_restore))
                 }
                 OutlinedButton(
                     onClick = onDeleteForever,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = AIVoiceNotesPillShape,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error),
                     border = BorderStroke(1.dp, cs.outline)
                 ) {
                     Icon(Icons.Outlined.DeleteForever, null, Modifier.size(ButtonDefaults.IconSize))
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.trash_action_delete_forever), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.trash_action_delete_forever))
                 }
             }
         }

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -18,37 +19,36 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE id = :noteId") suspend fun deleteNote(noteId: Long)
     @Query("UPDATE notes SET title = :newTitle WHERE id = :noteId") suspend fun updateNoteTitle(noteId: Long, newTitle: String)
     @Query("UPDATE notes SET isPinned = :isPinned WHERE id = :noteId") suspend fun updatePinned(noteId: Long, isPinned: Boolean)
-    @Query("UPDATE notes SET deletedAt = :deletedAt WHERE id = :noteId") suspend fun moveToTrash(noteId: Long, deletedAt: Long)
+    @Query("""UPDATE notes SET deletedAt = :deletedAt, requestId = NULL, requestedMode = NULL,
+        requestedModelId = NULL, cloudConsentId = NULL,
+        processingErrorCode = CASE WHEN status = 'PROCESSING' THEN 'INTERRUPTED' ELSE processingErrorCode END,
+        processingError = CASE WHEN status = 'PROCESSING' THEN '' ELSE processingError END,
+        title = CASE WHEN status = 'PROCESSING' AND title = 'Processing...' THEN 'Draft note' ELSE title END,
+        status = CASE WHEN status = 'PROCESSING' THEN 'DRAFT' ELSE status END
+        WHERE id = :noteId""") suspend fun moveToTrash(noteId: Long, deletedAt: Long)
     @Query("UPDATE notes SET deletedAt = NULL WHERE id = :noteId") suspend fun restoreFromTrash(noteId: Long)
-    @Query("DELETE FROM notes WHERE deletedAt IS NOT NULL") suspend fun deleteAllTrashedNotes()
-    @Query("UPDATE notes SET cloudOperationKey = :key WHERE id = :noteId")
-    suspend fun updateCloudOperationKey(noteId: Long, key: String?)
+    @Query("SELECT audioPath FROM notes") suspend fun knownAudioPaths(): List<String>
+    @Query("SELECT * FROM notes WHERE requestId IS NOT NULL AND deletedAt IS NULL AND status = 'PROCESSING'")
+    suspend fun pendingRequests(): List<NoteEntity>
+    @Update suspend fun updateNote(note: NoteEntity)
 
-    @Query(
-        """
-        UPDATE notes
-        SET status = :draftStatus,
-            title = CASE WHEN title = :processingTitle THEN :draftTitle ELSE title END,
-            processingError = ''
-        WHERE status = :processingStatus AND id NOT IN (:inFlightNoteIds)
-        """
-    )
-    suspend fun recoverInterruptedProcessingNotes(
-        inFlightNoteIds: List<Long>,
-        processingStatus: NoteStatus,
-        draftStatus: NoteStatus,
-        processingTitle: String,
-        draftTitle: String
-    )
+    @Query("""UPDATE notes SET status = 'DRAFT', processingError = '', processingErrorCode = 'INTERRUPTED',
+        title = CASE WHEN title = 'Processing...' THEN 'Draft note' ELSE title END
+        WHERE status = 'PROCESSING' AND requestId IS NULL""")
+    suspend fun recoverInterruptedProcessingNotes()
 
-    @Update(entity = NoteEntity::class) suspend fun updateProcessingFields(fields: NoteProcessingFields)
+    @Transaction
+    suspend fun setPinned(ids: List<Long>, pinned: Boolean) {
+        ids.forEach { updatePinned(it, pinned) }
+    }
+
+    @Transaction
+    suspend fun trash(ids: List<Long>, deletedAt: Long) {
+        ids.forEach { moveToTrash(it, deletedAt) }
+    }
+
+    @Transaction
+    suspend fun restore(ids: List<Long>) {
+        ids.forEach { restoreFromTrash(it) }
+    }
 }
-
-data class NoteProcessingFields(
-    val id: Long,
-    val title: String,
-    val rawText: String,
-    val summary: String,
-    val status: NoteStatus,
-    val processingError: String? = null
-)

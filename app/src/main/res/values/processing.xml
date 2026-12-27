@@ -1,0 +1,21 @@
+<resources>
+    <string name="retry_cloud_title">Send this recording to the cloud?</string>
+    <string name="retry_cloud_body">We will send this audio for transcription and summarization. A new request uses subscription minutes. If a previous request is still in progress, we reuse its ID.</string>
+    <string name="retry_cloud_send">Send audio</string>
+    <string name="report_inaccurate">Inaccurate result</string>
+    <string name="report_offensive">Harmful or offensive content</string>
+    <string name="report_other">Another issue</string>
+    <string name="report_thanks">Thank you. Your report was sent.</string>
+    <string name="report_by_email">Your email app will open with the reason in the subject. No recording or note will be attached.</string>
+    <string name="report_privacy">Only the selected reason will be sent. Your audio and note stay on this device.</string>
+    <string name="report_error">Could not send your report. Try again later.</string>
+    <string name="report_email_action">Open email</string>
+    <string name="report_send">Send</string>
+    <string name="local_model_storage">Not enough storage. Free up some space and try again.</string>
+    <string name="process_recording">Transcribe</string>
+    <string name="transcript_local">Transcribed on this device. Check the text against the recording.</string>
+    <string name="transcript_cloud">Transcribed in the cloud. Check the text against the recording.</string>
+    <string name="transcript_check">Check the text against the recording.</string>
+    <string name="setup_local_start">Voice notes on this device</string>
+    <string name="setup_local_hint">Download a model for transcription, or start with audio only.</string>
+</resources>

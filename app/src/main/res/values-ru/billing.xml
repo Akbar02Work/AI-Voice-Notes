@@ -1,0 +1,4 @@
+<resources>
+    <string name="billing_no_supported_plans">Сейчас нет тарифов, условия которых можно показать в приложении.</string>
+    <string name="billing_purchase_uncertain">Google Play не подтвердил покупку. Проверьте подписку в Google Play, затем восстановите покупку перед повторной попыткой.</string>
+</resources>

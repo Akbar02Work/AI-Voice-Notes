@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.voicenotes.NoteUi
 import com.example.voicenotes.ai.InferenceMode
+import com.example.voicenotes.ai.LocalModelManager
+import com.example.voicenotes.ai.LocalModelState
 import com.example.voicenotes.data.NoteProcessingScheduler
 import com.example.voicenotes.data.NoteRepository
 import com.example.voicenotes.data.UserPreferences
@@ -18,6 +20,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 
 @Immutable
 data class NoteDetailsUiState(
@@ -38,7 +41,8 @@ class NoteDetailsViewModel private constructor(
     private val dateFormatter: DateFormatter,
     private val userPreferencesFlow: Flow<UserPreferences>?,
     private val waveformExtractor: AudioWaveformExtractor?,
-    private val processingScheduler: NoteProcessingScheduler
+    private val processingScheduler: NoteProcessingScheduler,
+    private val modelsFlow: Flow<List<LocalModelState>>
 ) : ViewModel() {
 
     @Inject
@@ -49,7 +53,8 @@ class NoteDetailsViewModel private constructor(
         dateFormatter: DateFormatter,
         userPreferencesRepository: UserPreferencesRepository,
         waveformExtractor: AudioWaveformExtractor,
-        processingScheduler: NoteProcessingScheduler
+        processingScheduler: NoteProcessingScheduler,
+        localModelManager: LocalModelManager
     ) : this(
         savedStateHandle = savedStateHandle,
         repository = repository,
@@ -57,7 +62,8 @@ class NoteDetailsViewModel private constructor(
         dateFormatter = dateFormatter,
         userPreferencesFlow = userPreferencesRepository.userPreferences,
         waveformExtractor = waveformExtractor,
-        processingScheduler = processingScheduler
+        processingScheduler = processingScheduler,
+        modelsFlow = localModelManager.modelStates
     )
 
     internal constructor(
@@ -73,7 +79,8 @@ class NoteDetailsViewModel private constructor(
         dateFormatter = dateFormatter,
         userPreferencesFlow = null,
         waveformExtractor = null,
-        processingScheduler = processingScheduler
+        processingScheduler = processingScheduler,
+        modelsFlow = flowOf(emptyList())
     )
 
     private val noteId: Long = checkNotNull(savedStateHandle["noteId"])
@@ -84,56 +91,50 @@ class NoteDetailsViewModel private constructor(
     private val _waveform = MutableStateFlow<List<Float>>(emptyList())
     private var preparedAudioPath: String? = null
     private var waveformAudioPath: String? = null
+    private var waveformJob: Job? = null
 
     private val noteFlow = repository.observeNoteById(noteId).distinctUntilChanged().onEach { entity ->
         val path = entity?.audioPath ?: return@onEach
         if (path != preparedAudioPath) {
-            val file = File(path)
-            if (file.exists()) {
-                preparedAudioPath = path
-                if (autoPlayRequested && !autoPlayConsumed) {
-                    autoPlayConsumed = true
-                    audioPlayer.playFile(file)
-                } else {
-                    audioPlayer.prepareFile(file)
-                }
+            preparedAudioPath = path
+            if (autoPlayRequested && !autoPlayConsumed) {
+                autoPlayConsumed = true
+                audioPlayer.playFile(File(path))
+            } else {
+                audioPlayer.prepareFile(File(path))
             }
         }
         if (path != waveformAudioPath && waveformExtractor != null) {
             waveformAudioPath = path
-            viewModelScope.launch {
+            waveformJob?.cancel()
+            _waveform.value = emptyList()
+            waveformJob = viewModelScope.launch {
                 val bars = waveformExtractor.extract(path)
-                _waveform.value = bars.toList()
+                if (waveformAudioPath == path) _waveform.value = bars.toList()
             }
         }
     }
 
     private val prefsFlow: Flow<UserPreferences?> = userPreferencesFlow ?: flowOf(null)
+    private val preferenceAndModels = combine(prefsFlow, modelsFlow) { prefs, models -> prefs to models }
 
     val uiState: StateFlow<NoteDetailsUiState> = combine(
         noteFlow,
         _error,
         _isDeleted,
         _waveform,
-        prefsFlow
-    ) { entity, error, isDeleted, waveform, prefs ->
+        preferenceAndModels
+    ) { entity, error, isDeleted, waveform, (prefs, models) ->
         NoteDetailsUiState(
             note = entity?.toNoteUi(dateFormatter),
             isLoading = false,
             error = error,
             isDeleted = isDeleted,
             waveform = waveform,
-            inferenceMode = prefs?.inferenceMode ?: InferenceMode.LOCAL,
-            hasLocalModelSelected = !prefs?.selectedLocalModelId.isNullOrBlank()
+            inferenceMode = prefs?.effectiveInferenceMode ?: InferenceMode.LOCAL,
+            hasLocalModelSelected = models.any { it.isInstalled && it.id == prefs?.selectedLocalModelId }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoteDetailsUiState())
-
-    fun deleteNote() = runGuarded({ AppError.DeleteFailed(it.message) }) {
-        audioPlayer.stop()
-        repository.getNoteById(noteId)?.let { AudioCacheManager.deleteAudioFile(it.audioPath) }
-        repository.deleteNote(noteId)
-        _isDeleted.value = true
-    }
 
     fun moveToTrash() = runGuarded({ AppError.DeleteFailed(it.message) }) {
         audioPlayer.stop()
@@ -156,7 +157,7 @@ class NoteDetailsViewModel private constructor(
 
     fun retryNote() = processingScheduler.enqueue(noteId)
     fun retryNoteLocally() = processingScheduler.enqueue(noteId, forceLocal = true)
-    fun playAudio() { viewModelScope.launch { repository.getNoteById(noteId)?.let { audioPlayer.playFile(File(it.audioPath)) } } }
+    fun playAudio() { preparedAudioPath?.let { audioPlayer.playFile(File(it)) } }
     fun clearError() { _error.value = null }
     override fun onCleared() { super.onCleared(); audioPlayer.releaseIfOwnedBy(preparedAudioPath) }
 

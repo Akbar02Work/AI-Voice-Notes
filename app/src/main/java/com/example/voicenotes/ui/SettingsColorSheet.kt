@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -155,7 +156,9 @@ internal fun SettingsColorSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 appColorGridOrder.forEach { option ->
-                    val name = stringResource(option.labelRes)
+                    val name = if (option == AppColor.CUSTOM) {
+                        stringResource(R.string.details_custom_color_description, String.format(Locale.ROOT, "#%06X", preference.customArgb and 0xFFFFFF))
+                    } else stringResource(option.labelRes)
                     val selected = option == manual
                     val isCustom = option == AppColor.CUSTOM
                     val click = {
@@ -254,7 +257,8 @@ private fun CustomAppColorDialog(
     }
     val normalized = value.trim()
     val parsedColor = parseHexColorArgb(normalized)
-    val invalid = normalized.length >= 7 && parsedColor == null
+    val invalid = parsedColor == null
+    val errorMessage = stringResource(R.string.settings_accent_hex_error)
     val apply: () -> Unit = { if (parsedColor != null) onApply(parsedColor) }
 
     AlertDialog(
@@ -264,12 +268,12 @@ private fun CustomAppColorDialog(
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { if (invalid) error(errorMessage) },
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 label = { Text(stringResource(R.string.settings_accent_hex)) },
                 isError = invalid,
-                supportingText = if (invalid) ({ Text(stringResource(R.string.settings_accent_hex_error)) }) else null,
+                supportingText = if (invalid) ({ Text(errorMessage) }) else null,
                 leadingIcon = {
                     if (parsedColor != null) {
                         AppColorSwatch(Color(parsedColor), Modifier.size(22.dp))

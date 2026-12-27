@@ -5,12 +5,18 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.voicenotes.ai.InferenceMode
 import com.example.voicenotes.data.*
 import com.example.voicenotes.util.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import javax.inject.Inject
 import kotlin.math.pow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -27,11 +33,13 @@ data class NoteUi(
     val dayHeader: String = "",
     val dayEpoch: Long = 0L,
     val audioPath: String = "",
-    val formattedDuration: String? = null,
-    val durationMs: Long? = null,
-    val processingError: String? = null
+    val processingError: String? = null,
+    val processingMode: String? = null,
+    val processingErrorCode: String? = null
 ) {
     val processingErrorDetail: String get() = processingError ?: summary
+    val hasSummary: Boolean get() = summary.isNotBlank() && (status == NoteStatus.SYNCED || processingError != null)
+    val hasExportableText: Boolean get() = rawText.isNotBlank() || hasSummary
 }
 
 @Immutable
@@ -44,6 +52,7 @@ data class NoteDayGroup(
 @Immutable
 data class NotesUiState(
     val isRecording: Boolean = false,
+    val isRecordingBusy: Boolean = false,
     val error: AppError? = null,
     val recordingTooShortNotice: Boolean = false
 )
@@ -54,7 +63,8 @@ class NotesViewModel private constructor(
     private val dateFormatter: DateFormatter,
     private val processingScheduler: NoteProcessingScheduler,
     userPreferencesFlow: Flow<UserPreferences>?,
-    dayChanges: Flow<Unit>
+    dayChanges: Flow<Unit>,
+    private val computationDispatcher: CoroutineDispatcher
 ) : ViewModel() {
 
     @Inject
@@ -64,16 +74,23 @@ class NotesViewModel private constructor(
         processingScheduler: NoteProcessingScheduler,
         userPreferencesRepository: UserPreferencesRepository,
         dayChanges: DayChanges
-    ) : this(repository, dateFormatter, processingScheduler, userPreferencesRepository.userPreferences, dayChanges.ticks)
+    ) : this(repository, dateFormatter, processingScheduler, userPreferencesRepository.userPreferences, dayChanges.ticks, Dispatchers.Default)
 
     internal constructor(
         repository: NoteRepository,
         dateFormatter: DateFormatter,
         processingScheduler: NoteProcessingScheduler,
-        dayChanges: Flow<Unit> = emptyFlow()
-    ) : this(repository, dateFormatter, processingScheduler, null, dayChanges)
+        dayChanges: Flow<Unit> = emptyFlow(),
+        computationDispatcher: CoroutineDispatcher = Dispatchers.Default
+    ) : this(repository, dateFormatter, processingScheduler, null, dayChanges, computationDispatcher)
 
     internal var recorderFactory: (Context) -> VoiceRecorder = { AudioRecorder(it.applicationContext) }
+    internal var recordingDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val recordingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var recordingGeneration = 0L
+    private var recordingConsent: String? = null
+    private var stopAfterStart = false
+    private var interruptedAfterStart = false
     internal var monotonicTimeMs: () -> Long = { System.nanoTime() / 1_000_000L }
 
     private var audioRecorder: VoiceRecorder? = null
@@ -96,45 +113,29 @@ class NotesViewModel private constructor(
     private val _isSearchActive = MutableStateFlow(false)
     val isSearchActive: StateFlow<Boolean> = _isSearchActive.asStateFlow()
 
-    private val _audioDurations = MutableStateFlow<Map<String, Long>>(emptyMap())
-
     private val _isSelectionMode = MutableStateFlow(false)
     val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
 
     private val _selectedNoteIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedNoteIds: StateFlow<Set<Long>> = _selectedNoteIds.asStateFlow()
 
+    val recordingPreferences: StateFlow<UserPreferences?> = (userPreferencesFlow ?: flowOf(UserPreferences()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val noteCardDensity: StateFlow<NoteCardDensity> = (userPreferencesFlow ?: flowOf(UserPreferences()))
         .map { it.noteCardDensity }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoteCardDensity.COMPACT)
 
-    private val _hasLoadedNotes = MutableStateFlow(false)
-    val hasLoadedNotes: StateFlow<Boolean> = _hasLoadedNotes.asStateFlow()
-
-    // Re-map on day change too: "Today"/"Yesterday" labels are computed here, not in the UI.
-    val notes: StateFlow<List<NoteUi>> = combine(repository.getAllNotes(), dayChanges.onStart { emit(Unit) }) { entities, _ -> entities }
-        .onEach { entities ->
-            _hasLoadedNotes.value = true
+    // Null means the first query has not finished. Publish the library and search results together.
+    internal val library: StateFlow<NotesLibrary?> =
+        combine(repository.getAllNotes(), dayChanges.onStart { emit(Unit) }) { entities, _ ->
             pruneSelection(entities)
-            preloadAudioDurations(entities)
-        }
-        .map { entities -> entities.map { it.toNoteUi(dateFormatter) } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val filteredNotes: StateFlow<List<NoteUi>> = combine(notes, _searchQuery, _audioDurations) { list, query, durations ->
-        filterNotesByQuery(list, query).map { note ->
-            val resolvedMs = note.durationMs ?: durations[note.audioPath]
-            if (resolvedMs != note.durationMs) {
-                note.copy(
-                    durationMs = resolvedMs,
-                    formattedDuration = resolvedMs?.let(::formatAudioDuration)
-                )
-            } else {
-                note
-            }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            entities.map { it.toNoteUi(dateFormatter) }
+        }.combine(_searchQuery) { notes, query ->
+            NotesLibrary(notes, filterNotesByQuery(notes, query))
+        }.flowOn(computationDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // The list screen only shows a badge, so count in SQL instead of mapping every trashed note.
     val trashedCount: StateFlow<Int> = runCatching { repository.getTrashedCount() }
@@ -193,26 +194,23 @@ class NotesViewModel private constructor(
     fun pinSelected() {
         val selectedIds = _selectedNoteIds.value
         if (selectedIds.isEmpty()) return
-        val notesById = notes.value.associateBy(NoteUi::id)
+        val notesById = library.value?.all?.associateBy(NoteUi::id) ?: return
         val selectedNotes = selectedIds.mapNotNull(notesById::get)
         val targetPinned = if (selectedNotes.isEmpty()) true else !selectedNotes.all { it.isPinned }
         val idsToUpdate = selectedIds.toList()
-        clearSelection()
         launchGuarded("toggle pin for ${idsToUpdate.size} selected notes", AppError::UpdateFailed) {
-            for (id in idsToUpdate) {
-                repository.setNotePinned(id, targetPinned)
-            }
+            repository.setNotesPinned(idsToUpdate, targetPinned)
+            clearSelection()
         }
     }
 
-    fun moveSelectedToTrash(): List<Long> {
+    fun moveSelectedToTrash(onSuccess: (List<Long>) -> Unit = {}): List<Long> {
         val idsToTrash = _selectedNoteIds.value.toList()
         if (idsToTrash.isEmpty()) return emptyList()
-        clearSelection()
         launchGuarded("move ${idsToTrash.size} selected notes to trash", AppError::DeleteFailed) {
-            for (id in idsToTrash) {
-                repository.moveToTrash(id)
-            }
+            repository.moveNotesToTrash(idsToTrash)
+            clearSelection()
+            onSuccess(idsToTrash)
         }
         return idsToTrash
     }
@@ -221,9 +219,7 @@ class NotesViewModel private constructor(
         val idsToRestore = ids.toList()
         if (idsToRestore.isEmpty()) return
         launchGuarded("restore ${idsToRestore.size} notes from trash", AppError::UpdateFailed) {
-            for (id in idsToRestore) {
-                repository.restoreFromTrash(id)
-            }
+            repository.restoreNotesFromTrash(idsToRestore)
         }
     }
 
@@ -236,48 +232,11 @@ class NotesViewModel private constructor(
         }
     }
 
-    private fun preloadAudioDurations(entities: List<NoteEntity>) {
-        val known = _audioDurations.value
-        val missingPaths = entities
-            .asSequence()
-            .map { it.audioPath }
-            .filter { path ->
-                path.isNotBlank() && (path !in known || AudioDurationCache.getCachedDurationMs(path) == null)
-            }
-            .distinct()
-            .toList()
-        if (missingPaths.isEmpty()) return
-        viewModelScope.launch {
-            val resolved = HashMap<String, Long>(missingPaths.size)
-            for (path in missingPaths) {
-                AudioDurationCache.resolveDurationMs(path)?.let { resolved[path] = it }
-            }
-            if (resolved.isNotEmpty()) {
-                _audioDurations.update { current -> current + resolved }
-            }
+    fun moveToTrash(noteId: Long, onSuccess: () -> Unit = {}) =
+        launchGuarded("move note $noteId to trash", AppError::DeleteFailed) {
+            repository.moveToTrash(noteId)
+            onSuccess()
         }
-    }
-
-    fun deleteNote(noteId: Long) = launchGuarded("delete note $noteId", AppError::DeleteFailed) {
-        repository.getNoteById(noteId)?.let { AudioCacheManager.deleteAudioFile(it.audioPath) }
-        repository.deleteNote(noteId)
-    }
-
-    fun moveToTrash(noteId: Long) = launchGuarded("move note $noteId to trash", AppError::DeleteFailed) {
-        repository.moveToTrash(noteId)
-    }
-
-    fun restoreFromTrash(noteId: Long) = launchGuarded("restore note $noteId from trash", AppError::UpdateFailed) {
-        repository.restoreFromTrash(noteId)
-    }
-
-    fun deleteNotePermanently(noteId: Long) = launchGuarded("permanently delete note $noteId", AppError::DeleteFailed) {
-        repository.deleteNotePermanently(noteId)
-    }
-
-    fun emptyTrash() = launchGuarded("empty trash", AppError::DeleteFailed) {
-        repository.emptyTrash()
-    }
 
     fun renameNote(noteId: Long, newTitle: String) {
         val trimmed = newTitle.trim()
@@ -292,76 +251,121 @@ class NotesViewModel private constructor(
     }
 
     fun startRecording(context: Context, recordingsDir: File) {
-        if (_uiState.value.isRecording) return
-        try {
-            check(recordingsDir.exists() || recordingsDir.mkdirs()) { "Unable to create recordings directory" }
-            val outputFile = File(recordingsDir, "audio_${System.currentTimeMillis()}.m4a")
-            val recorder = audioRecorder ?: recorderFactory(context).also { audioRecorder = it }
-            recorder.start(outputFile)
-            currentRecordingFile = outputFile
-            recordingStartedAtMs = monotonicTimeMs()
-            _recordingDurationMs.value = 0L
-            _recordingAmplitude.value = 0f
-            _uiState.update { it.copy(isRecording = true, error = null, recordingTooShortNotice = false) }
-            startRecordingTelemetry(recorder)
-        } catch (e: Exception) {
-            stopRecordingTelemetry()
-            runCatching { Log.e(TAG, "Failed to start recording", e) }
-            _uiState.update { it.copy(isRecording = false, error = AppError.RecordingStart) }
+        if (_uiState.value.isRecording || _uiState.value.isRecordingBusy) return
+        val generation = ++recordingGeneration
+        recordingConsent = recordingPreferences.value
+            ?.takeIf { it.effectiveInferenceMode == InferenceMode.CLOUD }?.cloudConsentId
+        stopAfterStart = false
+        interruptedAfterStart = false
+        _uiState.update { it.copy(isRecordingBusy = true, error = null, recordingTooShortNotice = false) }
+        val appContext = context.applicationContext ?: context
+        recordingScope.launch {
+            try {
+                val (recorder, outputFile) = withContext(recordingDispatcher) {
+                    check(recordingsDir.exists() || recordingsDir.mkdirs()) { "Unable to create recordings directory" }
+                    val file = File.createTempFile("audio_", ".m4a", recordingsDir)
+                    val instance = recorderFactory(appContext)
+                    instance.setOnError {
+                        recordingScope.launch {
+                            if (generation == recordingGeneration) stopRecording(interrupted = true)
+                        }
+                    }
+                    try { instance.start(file) } catch (e: Exception) { file.delete(); throw e }
+                    instance to file
+                }
+                audioRecorder = recorder
+                currentRecordingFile = outputFile
+                recordingStartedAtMs = monotonicTimeMs()
+                _recordingDurationMs.value = 0L
+                _recordingAmplitude.value = 0f
+                _uiState.update { it.copy(isRecording = true, isRecordingBusy = false) }
+                startRecordingTelemetry(recorder)
+                if (stopAfterStart) stopRecording(interruptedAfterStart)
+            } catch (e: Exception) {
+                runCatching { Log.e(TAG, "Failed to start recording") }
+                _uiState.update { it.copy(isRecording = false, isRecordingBusy = false, error = AppError.RecordingStart) }
+            }
         }
     }
 
-    fun stopRecording() {
-        val file = currentRecordingFile
-        if (!_uiState.value.isRecording && file == null) return
-        val elapsedMs = (monotonicTimeMs() - recordingStartedAtMs).coerceAtLeast(0L)
+    fun stopRecording(interrupted: Boolean = false) {
+        if (_uiState.value.isRecordingBusy) {
+            stopAfterStart = true
+            interruptedAfterStart = interruptedAfterStart || interrupted
+            return
+        }
+        val file = currentRecordingFile ?: return
+        val recorder = audioRecorder ?: return
+        recordingGeneration++
+        val consent = recordingConsent
+        recordingConsent = null
         currentRecordingFile = null
+        audioRecorder = null
+        val elapsedMs = (monotonicTimeMs() - recordingStartedAtMs).coerceAtLeast(0L)
         stopRecordingTelemetry()
-        try {
-            audioRecorder?.stop()
-            _uiState.update { it.copy(isRecording = false) }
-            if (elapsedMs < MIN_RECORDING_DURATION_MS) {
-                file?.let { runCatching { it.delete() } }
-                _uiState.update { it.copy(recordingTooShortNotice = true, error = null) }
-                return
-            }
-            if (file == null || !file.exists() || file.length() == 0L) {
-                file?.let { runCatching { it.delete() } }
-                _uiState.update { it.copy(error = AppError.RecordingStop) }
-                return
-            }
-            // Only the insert happens here; transcription runs in WorkManager so it survives
-            // the app being backgrounded or this ViewModel being cleared.
-            viewModelScope.launch {
-                try {
-                    processingScheduler.enqueue(repository.createPendingNote(file))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _uiState.update { it.copy(error = ErrorHandler.fromException(e)) }
+        _uiState.update { it.copy(isRecording = false, isRecordingBusy = true) }
+        recordingScope.launch {
+            try {
+                withContext(recordingDispatcher) {
+                    try {
+                        recorder.stop()
+                    } catch (e: Exception) {
+                        // The encoder can report an error after it wrote usable audio.
+                        if (file.isFile && file.length() > 0L) repository.saveAudioOnly(file)
+                        throw e
+                    }
+                    if (!file.isFile || file.length() == 0L) {
+                        file.delete()
+                        _uiState.update { it.copy(error = AppError.RecordingStop) }
+                    } else if (elapsedMs < MIN_RECORDING_DURATION_MS) {
+                        repository.saveAudioOnly(file)
+                        if (!interrupted) _uiState.update { it.copy(recordingTooShortNotice = true) }
+                    } else {
+                        val noteId = repository.createPendingNote(file, elapsedMs, consent)
+                        processingScheduler.enqueueRecording(noteId)
+                    }
                 }
-            }
-        } catch (e: Exception) {
-            file?.let { runCatching { it.delete() } }
-            runCatching { Log.e(TAG, "Failed to stop recording", e) }
-            if (elapsedMs < MIN_RECORDING_DURATION_MS) {
-                _uiState.update { it.copy(isRecording = false, recordingTooShortNotice = true, error = null) }
-            } else {
-                _uiState.update { it.copy(isRecording = false, error = AppError.RecordingStop) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                runCatching { Log.e(TAG, "Failed to save recording") }
+                _uiState.update { it.copy(error = AppError.RecordingStop) }
+            } finally {
+                _uiState.update { it.copy(isRecordingBusy = false) }
             }
         }
     }
 
     fun cancelRecording() {
-        val file = currentRecordingFile
+        if (_uiState.value.isRecordingBusy) return
+        val file = currentRecordingFile ?: return
+        val recorder = audioRecorder
+        recordingGeneration++
+        recordingConsent = null
         currentRecordingFile = null
+        audioRecorder = null
         stopRecordingTelemetry()
-        runCatching { audioRecorder?.cancel() }
-        file?.let { runCatching { it.delete() } }
-        _uiState.update { it.copy(isRecording = false, error = null, recordingTooShortNotice = false) }
+        _uiState.update { it.copy(isRecording = false, isRecordingBusy = true, error = null, recordingTooShortNotice = false) }
+        recordingScope.launch {
+            try {
+                withContext(recordingDispatcher) {
+                    try {
+                        recorder?.cancel()
+                    } finally {
+                        AudioCacheManager.deleteAudioFile(file.absolutePath)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(error = AppError.DeleteFailed(null)) }
+            } finally {
+                _uiState.update { it.copy(isRecordingBusy = false) }
+            }
+        }
     }
 
-    fun retryNote(note: NoteUi) = processingScheduler.enqueue(note.id)
+    fun retryNote(note: NoteUi, forceLocal: Boolean = false) = processingScheduler.enqueue(note.id, forceLocal)
     fun clearError() = _uiState.update { it.copy(error = null) }
     fun clearRecordingTooShortNotice() = _uiState.update { it.copy(recordingTooShortNotice = false) }
 
@@ -371,7 +375,7 @@ class NotesViewModel private constructor(
             var smoothed = 0f
             while (isActive) {
                 _recordingDurationMs.value = (monotonicTimeMs() - recordingStartedAtMs).coerceAtLeast(0L)
-                val target = normalizeAmplitude(recorder.maxAmplitude())
+                val target = normalizeAmplitude(withContext(recordingDispatcher) { recorder.maxAmplitude() })
                 val factor = if (target > smoothed) AMPLITUDE_ATTACK else AMPLITUDE_DECAY
                 smoothed += (target - smoothed) * factor
                 if (smoothed < 0.005f) smoothed = 0f
@@ -401,22 +405,21 @@ class NotesViewModel private constructor(
     override fun onCleared() {
         super.onCleared()
         stopRecordingTelemetry()
-        val file = currentRecordingFile
-        currentRecordingFile = null
-        if (_uiState.value.isRecording || file != null) {
-            runCatching { audioRecorder?.cancel() }
-            file?.let { runCatching { it.delete() } }
-        }
+        // A cleared screen must not leave the microphone running or discard its recording.
+        stopRecording(interrupted = true)
     }
 
     private companion object {
         const val TAG = "NotesViewModel"
         const val AMPLITUDE_POLL_INTERVAL_MS = 55L
-        const val MIN_RECORDING_DURATION_MS = 3_000L
         const val AMPLITUDE_ATTACK = 0.68f
         const val AMPLITUDE_DECAY = 0.30f
     }
 }
+
+internal const val MIN_RECORDING_DURATION_MS = 3_000L
+
+internal data class NotesLibrary(val all: List<NoteUi>, val filtered: List<NoteUi>)
 
 internal fun filterNotesByQuery(notes: List<NoteUi>, query: String): List<NoteUi> {
     val trimmed = query.trim()
@@ -475,7 +478,6 @@ internal fun groupNotesByDay(notes: List<NoteUi>): List<NoteDayGroup> {
 }
 
 internal fun NoteEntity.toNoteUi(dateFormatter: DateFormatter): NoteUi {
-    val cachedDurationMs = AudioDurationCache.getCachedDurationMs(audioPath)
     return NoteUi(
         id = id, title = title, rawText = rawText, summary = summary,
         formattedDate = dateFormatter.formatTimestamp(timestamp),
@@ -485,9 +487,9 @@ internal fun NoteEntity.toNoteUi(dateFormatter: DateFormatter): NoteUi {
         dayHeader = runCatching { dateFormatter.formatDayHeader(timestamp) }.getOrDefault(""),
         dayEpoch = runCatching { dateFormatter.dayEpoch(timestamp) }.getOrDefault(0L),
         audioPath = audioPath,
-        formattedDuration = cachedDurationMs?.let(::formatAudioDuration),
-        durationMs = cachedDurationMs,
-        processingError = processingError
+        processingError = processingError,
+        processingMode = processingMode,
+        processingErrorCode = processingErrorCode
     )
 }
 

@@ -11,6 +11,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.withContext
 
 enum class LocalModelInstallStatus { NOT_INSTALLED, QUEUED, DOWNLOADING, VERIFYING, PAUSED, INSTALLED, FAILED }
 
@@ -33,10 +34,13 @@ data class LocalModelState(
     val remainingDownloadBytes: Long = profile.totalDownloadSizeBytes,
     val isSharedLlmAlreadyInstalled: Boolean = false,
     val error: String? = null,
-    val isCompatible: Boolean = true
+    val isCompatible: Boolean = true,
+    val asrReady: Boolean = status == LocalModelInstallStatus.INSTALLED,
+    val hasSummaryModel: Boolean = status == LocalModelInstallStatus.INSTALLED,
+    val downloadTotalBytes: Long = profile.totalDownloadSizeBytes
 ) {
     val id: String get() = profile.id
-    val isInstalled: Boolean get() = status == LocalModelInstallStatus.INSTALLED
+    val isInstalled: Boolean get() = asrReady && (profile.tier == OfflineTier.FAST || hasSummaryModel)
 }
 
 internal interface LocalModelGateway {
@@ -64,14 +68,23 @@ class LocalModelManager @Inject constructor(
 
     private val artifactStatesFlow: Flow<Map<String, ArtifactRuntimeState>> = combine(
         LocalModelCatalog.artifacts.map { artifact ->
-            combine(
-                workManager.getWorkInfosForUniqueWorkFlow(uniqueWorkName(artifact)),
-                refresh
-            ) { infos, _ ->
-                artifact.id to artifactStateFor(artifact, infos.lastOrNull())
-            }
+            observeArtifact(artifact).map { artifact.id to it }
         }
     ) { entries -> entries.toMap() }
+
+    internal fun observeArtifact(artifact: LocalModelArtifact): Flow<ArtifactRuntimeState> = combine(
+        workManager.getWorkInfosForUniqueWorkFlow(uniqueWorkName(artifact)),
+        refresh
+    ) { infos, _ ->
+        artifactStateFor(artifact, infos.lastOrNull())
+    }.flowOn(Dispatchers.IO)
+
+    internal suspend fun downloadArtifact(artifact: LocalModelArtifact) = withContext(Dispatchers.IO) {
+        if (!isArtifactInstalled(artifact, installedDirectory(context, artifact))) {
+            enqueueArtifactDownload(artifact)
+            refresh.update { it + 1 }
+        }
+    }
 
     override val modelStates: Flow<List<LocalModelState>> = artifactStatesFlow
         .map { statesByArtifact ->
@@ -101,19 +114,9 @@ class LocalModelManager @Inject constructor(
 
     override fun pause(profileId: String) {
         val profile = requireProfile(profileId)
-        val asr = profile.asrArtifact
-        val llm = profile.llmArtifact
-        if (!isArtifactInstalled(asr, installedDirectory(context, asr))) {
-            pauseArtifact(asr)
-        }
-        if (!isArtifactInstalled(llm, installedDirectory(context, llm))) {
-            val otherProfileDownloadingSameLlm = LocalModelCatalog.profiles.any { other ->
-                other.id != profile.id &&
-                    other.llmArtifactId == llm.id &&
-                    isArtifactActivelyInProgress(other.asrArtifact)
-            }
-            if (!otherProfileDownloadingSameLlm) {
-                pauseArtifact(llm)
+        for (artifact in artifactsToDownloadForProfile(profile, currentInstalledArtifactIds())) {
+            if (artifact.kind == LocalArtifactKind.ASR || !sharedDownloadInUse(profile)) {
+                pauseArtifact(artifact)
             }
         }
         refresh.update { it + 1 }
@@ -121,25 +124,20 @@ class LocalModelManager @Inject constructor(
 
     override fun cancel(profileId: String) {
         val profile = requireProfile(profileId)
-        val asr = profile.asrArtifact
-        val llm = profile.llmArtifact
-        if (!isArtifactInstalled(asr, installedDirectory(context, asr))) {
-            cancelArtifact(asr)
-        }
-        if (!isArtifactInstalled(llm, installedDirectory(context, llm))) {
-            val otherProfileNeedsLlm = LocalModelCatalog.profiles.any { other ->
-                other.id != profile.id &&
-                    other.llmArtifactId == llm.id &&
-                    (isArtifactInstalled(other.asrArtifact, installedDirectory(context, other.asrArtifact)) ||
-                        isArtifactActivelyInProgress(other.asrArtifact) ||
-                        pausedMarker(other.asrArtifact).exists())
-            }
-            if (!otherProfileNeedsLlm) {
-                cancelArtifact(llm)
+        for (artifact in artifactsToDownloadForProfile(profile, currentInstalledArtifactIds())) {
+            if (artifact.kind == LocalArtifactKind.ASR || !sharedDownloadInUse(profile)) {
+                cancelArtifact(artifact)
             }
         }
         refresh.update { it + 1 }
     }
+
+    private fun sharedDownloadInUse(profile: OfflineProfile): Boolean =
+        LocalModelCatalog.profiles.any { other ->
+            other.id != profile.id && other.llmArtifactId == profile.llmArtifactId &&
+                other.tier != OfflineTier.FAST &&
+                (isArtifactActivelyInProgress(other.asrArtifact) || pausedMarker(other.asrArtifact).exists())
+        }
 
     override suspend fun delete(profileId: String) {
         val profile = requireProfile(profileId)
@@ -148,13 +146,16 @@ class LocalModelManager @Inject constructor(
         for (artifact in toDelete) {
             if (artifact.kind == LocalArtifactKind.ASR) transcriber.evict(artifact.id)
             cancelArtifact(artifact)
-            installedDirectory(context, artifact).deleteRecursively()
+            if (!installedDirectory(context, artifact).deleteRecursively()) {
+                refresh.update { it + 1 }
+                throw LocalModelDeletionException()
+            }
         }
         refresh.update { it + 1 }
     }
 
     /**
-     * Verifies that the selected profile is completely installed (both ASR and LLM artifacts).
+     * Verifies that the selected profile is ready; fast profiles can run without an LLM.
      * Used when activating a profile or completing onboarding.
      */
     override fun installedModel(profileId: String?): InstalledLocalModel {
@@ -164,10 +165,11 @@ class LocalModelManager @Inject constructor(
         val llm = profile.llmArtifact
         val asrDir = installedDirectory(context, asr)
         val llmDir = installedDirectory(context, llm)
-        if (!isArtifactInstalled(asr, asrDir) || !isArtifactInstalled(llm, llmDir)) {
+        val llmInstalled = isArtifactInstalled(llm, llmDir)
+        if (!isArtifactInstalled(asr, asrDir) || (profile.tier != OfflineTier.FAST && !llmInstalled)) {
             throw LocalModelUnavailableException("Download ${context.getString(profile.nameRes)} before using offline mode")
         }
-        val llmFile = llm.files.firstOrNull()?.let { File(llmDir, it.name) }
+        val llmFile = if (llmInstalled) llm.files.firstOrNull()?.let { File(llmDir, it.name) } else null
         return InstalledLocalModel(profile, asr, asrDir, llm, llmFile)
     }
 
@@ -336,8 +338,9 @@ class LocalModelManager @Inject constructor(
             profile: OfflineProfile,
             installedArtifactIds: Set<String>
         ): List<LocalModelArtifact> = buildList {
-            if (profile.asrArtifactId !in installedArtifactIds) add(profile.asrArtifact)
-            if (profile.llmArtifactId !in installedArtifactIds) add(profile.llmArtifact)
+            val asrInstalled = profile.asrArtifactId in installedArtifactIds
+            if (!asrInstalled) add(profile.asrArtifact)
+            if ((profile.tier != OfflineTier.FAST || asrInstalled) && profile.llmArtifactId !in installedArtifactIds) add(profile.llmArtifact)
         }
 
         internal fun artifactsToDeleteForProfile(
@@ -364,49 +367,44 @@ class LocalModelManager @Inject constructor(
         ): LocalModelState {
             val asrDone = asrState.isInstalled
             val llmDone = llmState.isInstalled
-            val totalBytes = profile.totalDownloadSizeBytes
-            val downloadedBytes = (asrState.downloadedBytes + llmState.downloadedBytes).coerceAtMost(totalBytes)
-            val remainingBytes = (if (asrDone) 0L else profile.asrArtifact.downloadSizeBytes) +
-                (if (llmDone) 0L else profile.llmArtifact.downloadSizeBytes)
-
-            if (asrDone && llmDone) {
-                return LocalModelState(
-                    profile = profile,
-                    status = LocalModelInstallStatus.INSTALLED,
-                    progressPercent = 100,
-                    downloadedBytes = totalBytes,
-                    remainingDownloadBytes = 0L,
-                    isSharedLlmAlreadyInstalled = false,
-                    error = null,
-                    isCompatible = isCompatible
-                )
+            val fast = profile.tier == OfflineTier.FAST
+            // Fast downloads speech first, then optionally the shared summary model.
+            val usesLlmDownload = if (fast) asrDone else asrState.status != LocalModelInstallStatus.NOT_INSTALLED
+            val relevant = if (fast) {
+                listOf(if (asrDone) llmState else asrState)
+            } else if (usesLlmDownload) listOf(asrState, llmState) else listOf(asrState)
+            val totalBytes = if (fast) {
+                if (asrDone) profile.llmArtifact.downloadSizeBytes else profile.asrArtifact.downloadSizeBytes
+            } else profile.totalDownloadSizeBytes
+            val downloadedBytes = relevant.sumOf { it.downloadedBytes }.coerceAtMost(totalBytes)
+            val remainingBytes = if (fast) {
+                when { !asrDone -> profile.asrArtifact.downloadSizeBytes; !llmDone -> profile.llmArtifact.downloadSizeBytes; else -> 0L }
+            } else {
+                (if (asrDone) 0L else profile.asrArtifact.downloadSizeBytes) +
+                    (if (llmDone) 0L else profile.llmArtifact.downloadSizeBytes)
             }
-
-            // A shared summary download must not expose Pause/Cancel on untouched profiles.
-            val usesLlmDownload = asrState.status != LocalModelInstallStatus.NOT_INSTALLED
-            val statuses = if (usesLlmDownload) listOf(asrState.status, llmState.status) else listOf(asrState.status)
-            val combinedStatus = when {
+            val statuses = relevant.map { it.status }
+            val status = when {
                 LocalModelInstallStatus.DOWNLOADING in statuses -> LocalModelInstallStatus.DOWNLOADING
                 LocalModelInstallStatus.VERIFYING in statuses -> LocalModelInstallStatus.VERIFYING
                 LocalModelInstallStatus.QUEUED in statuses -> LocalModelInstallStatus.QUEUED
                 LocalModelInstallStatus.PAUSED in statuses -> LocalModelInstallStatus.PAUSED
                 LocalModelInstallStatus.FAILED in statuses -> LocalModelInstallStatus.FAILED
+                asrDone && (fast || llmDone) -> LocalModelInstallStatus.INSTALLED
                 else -> LocalModelInstallStatus.NOT_INSTALLED
             }
-            val pct = when (combinedStatus) {
-                LocalModelInstallStatus.NOT_INSTALLED -> 0
-                else -> progressPercent(downloadedBytes, totalBytes, 99)
-            }
-            val error = asrState.error ?: llmState.error.takeIf { usesLlmDownload }
             return LocalModelState(
                 profile = profile,
-                status = combinedStatus,
-                progressPercent = pct,
+                status = status,
+                progressPercent = if (status == LocalModelInstallStatus.INSTALLED) 100 else progressPercent(downloadedBytes, totalBytes, 99),
                 downloadedBytes = downloadedBytes,
                 remainingDownloadBytes = remainingBytes,
                 isSharedLlmAlreadyInstalled = llmDone && !asrDone,
-                error = error,
-                isCompatible = isCompatible
+                error = relevant.firstNotNullOfOrNull { it.error },
+                isCompatible = isCompatible,
+                asrReady = asrDone,
+                hasSummaryModel = llmDone,
+                downloadTotalBytes = totalBytes
             )
         }
     }
@@ -420,4 +418,5 @@ data class InstalledLocalModel(
     val llmModelFile: File?
 )
 
+class LocalModelDeletionException : Exception()
 class LocalModelUnavailableException(message: String) : Exception(message)

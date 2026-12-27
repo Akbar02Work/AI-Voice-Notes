@@ -3,6 +3,7 @@ package com.example.voicenotes.ui.launch
 import android.content.ContentResolver
 import android.content.Context
 import android.database.ContentObserver
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -103,7 +104,7 @@ internal fun capturePlatformLaunchIcon(view: View): PlatformLaunchIcon? {
             mask
         )
     }
-    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ALPHA_8)
+    val bitmap = createBitmap(view.width, view.height, Bitmap.Config.ALPHA_8)
     val crop = try {
         view.draw(Canvas(bitmap))
         val pixels = ByteBuffer.allocate(bitmap.byteCount)
@@ -154,7 +155,7 @@ private fun adaptiveIconMask(): Path {
 /** Renders the shared launch drawable once into an ImageBitmap for crisp, group-alpha Compose drawing. */
 internal fun renderLaunchLogoBitmap(context: Context, sizePx: Int = LAUNCH_LOGO_BITMAP_SIZE_PX): ImageBitmap {
     val drawable = checkNotNull(AppCompatResources.getDrawable(context, R.drawable.voice_notes_launch_logo))
-    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     drawable.setBounds(0, 0, sizePx, sizePx)
     drawable.draw(Canvas(bitmap))
     return bitmap.asImageBitmap()

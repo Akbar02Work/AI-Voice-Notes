@@ -38,7 +38,7 @@ class CloudApiClientTest {
           "billing_period": "monthly",
           "status": "active",
           "is_trial": true,
-          "period_end": "2026-06-01T00:00:00Z",
+          "period_end": "2099-06-01T00:00:00Z",
           "quota_period_end": "2026-05-01T00:00:00Z",
           "monthly_limit_sec": 24000,
           "monthly_used_sec": 6000,
@@ -245,7 +245,7 @@ class CloudApiClientTest {
             api.authenticateGooglePlay("fake:pro-yearly:active", any(), any())
         } returns CloudAuthSession("fresh-jwt", "2027-01-01T00:00:00Z", 20_000_000L, quota)
         coEvery {
-            prefs.saveCloudSession("fake:pro-yearly:active", "fresh-jwt", 20_000_000L, quota)
+            prefs.saveCloudSession("fake:pro-yearly:active", "fresh-jwt", 20_000_000L, quota, currentPrefs)
         } coAnswers {
             currentPrefs = currentPrefs.copy(cloudAccessToken = "fresh-jwt", cloudTokenExpiresAtMs = 20_000_000L, cloudQuota = quota)
         }
@@ -259,6 +259,67 @@ class CloudApiClientTest {
         assertEquals(1_800, result.monthlyUsedSec)
         coVerify(exactly = 1) { api.authenticateGooglePlay("fake:pro-yearly:active", any(), any()) }
         coVerify(exactly = 1) { prefs.updateCloudQuota(refreshedQuota) }
+    }
+
+    @Test
+    fun `process response validates text title summary and quota`() = runTest {
+        val audio = temp.newFile("validate.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val valid = """{"raw_text":"Speech","title":"Title","summary":"","duration_sec":1,"quota":$sampleQuotaJson}"""
+        var response = valid
+        val client = buildClient { request -> jsonResponse(request, 200, response) }
+        assertEquals("", client.processNote("token", audio, "op").summary)
+        val invalid = listOf(
+            valid.replace("\"raw_text\":\"Speech\"", "\"raw_text\":\"  \""),
+            valid.replace("\"title\":\"Title\"", "\"title\":\"\""),
+            valid.replace("\"summary\":\"\",", ""),
+            valid.replace("\"summary\":\"\"", "\"summary\":null"),
+            valid.replace("\"entitlement_id\": \"ent-123\",", ""),
+            valid.replace("\"period_end\": \"2099-06-01T00:00:00Z\",", ""),
+            valid.replace("\"status\": \"active\",", "")
+        )
+        for (body in invalid) {
+            response = body
+            assertTrue("invalid response accepted: $body", runCatching {
+                client.processNote("token", audio, "op")
+            }.isFailure)
+        }
+    }
+
+    @Test
+    fun `expired active quota is not active and cached malformed quota is rejected`() {
+        val valid = CloudQuotaSnapshot.fromJsonString(sampleQuotaJson)!!
+        assertTrue(valid.isActive)
+        assertFalse(valid.copy(periodEndIso = Instant.now().minusSeconds(1).toString()).isActive)
+        assertFalse(valid.copy(periodEndIso = "invalid").isActive)
+        for (field in listOf("entitlement_id", "status", "period_end")) {
+            val malformed = kotlinx.serialization.json.Json.parseToJsonElement(sampleQuotaJson)
+                .let { it as kotlinx.serialization.json.JsonObject }
+                .filterKeys { it != field }
+            val text = kotlinx.serialization.json.JsonObject(malformed).toString()
+            assertEquals(null, CloudQuotaSnapshot.fromJsonString(text))
+        }
+    }
+
+    @Test
+    fun `expired request result maps to its error code and feedback sends only reason`() = runTest {
+        var captured: Request? = null
+        var body = ""
+        val client = buildClient { request ->
+            captured = request
+            val buffer = Buffer()
+            request.body?.writeTo(buffer)
+            body = buffer.readUtf8()
+            jsonResponse(request, 200, "{}")
+        }
+        val error = client.mapHttpError(409, """{"detail":{"code":"REQUEST_RESULT_EXPIRED"}}""")
+        assertTrue(error is CloudProcessingException)
+        assertEquals("REQUEST_RESULT_EXPIRED", (error as CloudProcessingException).code)
+        assertFalse(error.refunded)
+        client.reportResult("unsafe")
+        assertEquals("POST", captured?.method)
+        assertEquals("/v1/feedback", captured?.url?.encodedPath)
+        assertEquals("""{"reason":"unsafe"}""", body)
+        assertEquals(null, captured?.header("Authorization"))
     }
 
     private fun TestScope.buildClient(handler: (Request) -> Response): CloudApiClient {

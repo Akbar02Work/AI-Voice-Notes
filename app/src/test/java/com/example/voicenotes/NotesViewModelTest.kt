@@ -54,8 +54,9 @@ class NotesViewModelTest {
         dateFormatter = mockk(relaxed = true)
         tempDir = Files.createTempDirectory("voicenotes-vm-test").toFile()
         coEvery { noteRepository.getAllNotes() } returns flowOf(emptyList())
-        coEvery { noteRepository.createPendingNote(any()) } returns 42L
-        viewModel = NotesViewModel(noteRepository, dateFormatter, scheduler)
+        coEvery { noteRepository.createPendingNote(any(), any(), any()) } returns 42L
+        viewModel = NotesViewModel(noteRepository, dateFormatter, scheduler, computationDispatcher = testDispatcher)
+        viewModel.recordingDispatcher = testDispatcher
     }
 
     @After
@@ -63,6 +64,45 @@ class NotesViewModelTest {
         viewModel.cancelRecording()
         tempDir.deleteRecursively()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun errorFromPreviousRecorderCannotStopNextSession() = runTest(testDispatcher) {
+        val first = FakeVoiceRecorder(writeBytesOnStart = true)
+        val second = FakeVoiceRecorder(writeBytesOnStart = true)
+        val context = mockk<Context>(relaxed = true)
+        viewModel.recorderFactory = { first }
+        viewModel.startRecording(context, tempDir)
+        runCurrent()
+        viewModel.cancelRecording()
+        runCurrent()
+        viewModel.recorderFactory = { second }
+        viewModel.startRecording(context, tempDir)
+        runCurrent()
+        checkNotNull(first.errorListener).invoke()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isRecording)
+        assertFalse(second.stopped)
+        checkNotNull(second.errorListener).invoke()
+        runCurrent()
+        assertTrue(second.stopped)
+        assertFalse(viewModel.uiState.value.isRecording)
+    }
+
+    @Test
+    fun undoIsOfferedOnlyAfterSuccessfulMoveToTrash() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        coEvery { noteRepository.moveToTrash(1L) } coAnswers { gate.await() }
+        coEvery { noteRepository.moveToTrash(2L) } throws java.io.IOException()
+        val successes = mutableListOf<Long>()
+        viewModel.moveToTrash(1L) { successes += 1L }
+        viewModel.moveToTrash(2L) { successes += 2L }
+        runCurrent()
+        assertTrue(successes.isEmpty())
+        assertTrue(viewModel.uiState.value.error is AppError.DeleteFailed)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(1L), successes)
     }
 
     @Test
@@ -84,12 +124,12 @@ class NotesViewModelTest {
         assertEquals(0L, viewModel.recordingDurationMs.value)
         assertEquals(0f, viewModel.recordingAmplitude.value)
         assertTrue(fakeRecorder.stopped)
-        coVerify(exactly = 1) { noteRepository.createPendingNote(fakeRecorder.lastFile!!) }
+        coVerify(exactly = 1) { noteRepository.createPendingNote(fakeRecorder.lastFile!!, any(), null) }
         assertEquals("processing is queued, not run in the ViewModel", listOf(42L to false), scheduler.enqueued)
     }
 
     @Test
-    fun `short recording under 3 seconds is discarded and emits too short notice`() = runTest(testDispatcher) {
+    fun `short recording is saved without spending minutes and emits notice`() = runTest(testDispatcher) {
         var nowMs = 10_000L
         val fakeRecorder = FakeVoiceRecorder(nextAmplitude = 6_000, writeBytesOnStart = true)
         viewModel.monotonicTimeMs = { nowMs }
@@ -107,8 +147,39 @@ class NotesViewModelTest {
         assertFalse(viewModel.uiState.value.isRecording)
         assertTrue(viewModel.uiState.value.recordingTooShortNotice)
         assertNull(viewModel.uiState.value.error)
-        assertFalse("Short recording file must be deleted", recordedFile.exists())
-        coVerify(exactly = 0) { noteRepository.createPendingNote(any()) }
+        assertTrue(recordedFile.exists())
+        coVerify(exactly = 1) { noteRepository.saveAudioOnly(recordedFile) }
+        coVerify(exactly = 0) { noteRepository.createPendingNote(any(), any(), any()) }
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `short interrupted recording is saved without processing`() = runTest(testDispatcher) {
+        var nowMs = 1_000L
+        val recorder = FakeVoiceRecorder(writeBytesOnStart = true)
+        viewModel.monotonicTimeMs = { nowMs }
+        viewModel.recorderFactory = { recorder }
+        viewModel.startRecording(mockk<Context>(relaxed = true), tempDir)
+        runCurrent()
+        nowMs = 2_000L
+        viewModel.stopRecording(interrupted = true)
+        runCurrent()
+        coVerify(exactly = 1) { noteRepository.saveAudioOnly(recorder.lastFile!!) }
+        coVerify(exactly = 0) { noteRepository.createPendingNote(any(), any(), any()) }
+        assertTrue(recorder.lastFile!!.exists())
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `background during startup stops and saves the recording`() = runTest(testDispatcher) {
+        val recorder = FakeVoiceRecorder(writeBytesOnStart = true)
+        viewModel.recorderFactory = { recorder }
+        viewModel.startRecording(mockk<Context>(relaxed = true), tempDir)
+        viewModel.stopRecording(interrupted = true)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isRecording)
+        assertTrue(recorder.stopped)
+        coVerify(exactly = 1) { noteRepository.saveAudioOnly(recorder.lastFile!!) }
         assertTrue(scheduler.enqueued.isEmpty())
     }
 
@@ -127,12 +198,12 @@ class NotesViewModelTest {
         assertFalse(viewModel.uiState.value.isRecording)
         assertTrue(fakeRecorder.cancelled)
         assertFalse(recordedFile.exists())
-        coVerify(exactly = 0) { noteRepository.createPendingNote(any()) }
+        coVerify(exactly = 0) { noteRepository.createPendingNote(any(), any(), any()) }
         assertTrue(scheduler.enqueued.isEmpty())
     }
 
     @Test
-    fun `stop failure cleans file and distinguishes ultra-short notice from RecordingStop error`() = runTest(testDispatcher) {
+    fun `stop failure retains file and reports error`() = runTest(testDispatcher) {
         var nowMs = 10_000L
         val shortFailRecorder = FakeVoiceRecorder(writeBytesOnStart = true, failStopWith = RuntimeException("stop failed: -1007"))
         viewModel.monotonicTimeMs = { nowMs }
@@ -145,13 +216,13 @@ class NotesViewModelTest {
         runCurrent()
 
         assertFalse(viewModel.uiState.value.isRecording)
-        assertTrue(viewModel.uiState.value.recordingTooShortNotice)
-        assertNull(viewModel.uiState.value.error)
-        assertFalse(shortFailRecorder.lastFile!!.exists())
+        assertEquals(AppError.RecordingStop, viewModel.uiState.value.error)
+        assertTrue(shortFailRecorder.lastFile!!.exists())
 
-        val longFailVm = NotesViewModel(noteRepository, dateFormatter, scheduler)
+        val longFailVm = NotesViewModel(noteRepository, dateFormatter, scheduler, computationDispatcher = testDispatcher)
         nowMs = 20_000L
         val longFailRecorder = FakeVoiceRecorder(writeBytesOnStart = true, failStopWith = RuntimeException("hardware error"))
+        longFailVm.recordingDispatcher = testDispatcher
         longFailVm.monotonicTimeMs = { nowMs }
         longFailVm.recorderFactory = { longFailRecorder }
 
@@ -164,9 +235,32 @@ class NotesViewModelTest {
         assertFalse(longFailVm.uiState.value.isRecording)
         assertFalse(longFailVm.uiState.value.recordingTooShortNotice)
         assertEquals(AppError.RecordingStop, longFailVm.uiState.value.error)
-        assertFalse(longFailRecorder.lastFile!!.exists())
-        coVerify(exactly = 0) { noteRepository.createPendingNote(any()) }
+        assertTrue(longFailRecorder.lastFile!!.exists())
+        coVerify(exactly = 0) { noteRepository.createPendingNote(any(), any(), any()) }
         assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `loading does not emit a false empty library and a search keeps all notes available`() = runTest(testDispatcher) {
+        val records = MutableSharedFlow<List<NoteEntity>>()
+        val repo = mockk<NoteRepository>(relaxed = true)
+        coEvery { repo.getAllNotes() } returns records
+        val vm = NotesViewModel(repo, dateFormatter, scheduler, computationDispatcher = testDispatcher)
+        backgroundScope.launch { vm.library.collect {} }
+        runCurrent()
+        assertNull(vm.library.value)
+        records.emit(listOf(NoteEntity(id = 1, title = "One", rawText = "text", summary = "", audioPath = "")))
+        runCurrent()
+        val loaded = requireNotNull(vm.library.value)
+        assertEquals(1, loaded.filtered.size)
+        vm.updateSearchQuery("missing")
+        runCurrent()
+        val result = requireNotNull(vm.library.value)
+        assertEquals(loaded.all, result.all)
+        assertTrue(result.filtered.isEmpty())
+        records.emit(emptyList())
+        runCurrent()
+        assertTrue(requireNotNull(vm.library.value).all.isEmpty())
     }
 
     @Test
@@ -176,15 +270,15 @@ class NotesViewModelTest {
         coEvery { repo.getAllNotes() } returns flowOf(listOf(NoteEntity(id = 1, title = "A", rawText = "", summary = "", audioPath = "")))
         var label = "Today"
         val formatter = mockk<DateFormatter>(relaxed = true) { every { formatTimestamp(any()) } answers { label } }
-        val vm = NotesViewModel(repo, formatter, scheduler, dayChanges)
-        backgroundScope.launch { vm.notes.collect {} }
+        val vm = NotesViewModel(repo, formatter, scheduler, dayChanges, testDispatcher)
+        backgroundScope.launch { vm.library.collect {} }
         runCurrent()
-        assertEquals("Today", vm.notes.value.single().formattedDate)
+        assertEquals("Today", requireNotNull(vm.library.value).all.single().formattedDate)
 
         label = "Yesterday"
         dayChanges.emit(Unit)
         runCurrent()
-        assertEquals("Yesterday", vm.notes.value.single().formattedDate)
+        assertEquals("Yesterday", requireNotNull(vm.library.value).all.single().formattedDate)
     }
 
     @Test
@@ -194,8 +288,7 @@ class NotesViewModelTest {
         detailsVm.retryNoteLocally()
 
         assertEquals(listOf(1L to false, 2L to true), scheduler.enqueued)
-        coVerify(exactly = 0) { noteRepository.retryNote(any()) }
-        coVerify(exactly = 0) { noteRepository.retryNoteLocally(any()) }
+        coVerify(exactly = 0) { noteRepository.runPending(any(), any()) }
     }
 
     @Test
@@ -207,8 +300,8 @@ class NotesViewModelTest {
         )
         val repo = mockk<NoteRepository>(relaxed = true)
         coEvery { repo.getAllNotes() } returns flowOf(entities)
-        val vm = NotesViewModel(repo, dateFormatter, scheduler)
-        val collector = launch { vm.notes.collect {} }
+        val vm = NotesViewModel(repo, dateFormatter, scheduler, computationDispatcher = testDispatcher)
+        val collector = launch { vm.library.collect {} }
         runCurrent()
 
         vm.enterSelectionMode(1L)
@@ -220,17 +313,14 @@ class NotesViewModelTest {
         vm.pinSelected()
         runCurrent()
         assertFalse(vm.isSelectionMode.value)
-        coVerify(exactly = 1) { repo.setNotePinned(1L, true) }
-        coVerify(exactly = 1) { repo.setNotePinned(2L, true) }
-        coVerify(exactly = 1) { repo.setNotePinned(3L, true) }
+        coVerify(exactly = 1) { repo.setNotesPinned(match { it.toSet() == setOf(1L, 2L, 3L) }, true) }
 
         // All selected already pinned -> unpins all
         vm.enterSelectionMode(2L)
         vm.toggleNoteSelection(3L)
         vm.pinSelected()
         runCurrent()
-        coVerify(exactly = 1) { repo.setNotePinned(2L, false) }
-        coVerify(exactly = 1) { repo.setNotePinned(3L, false) }
+        coVerify(exactly = 1) { repo.setNotesPinned(match { it.toSet() == setOf(2L, 3L) }, false) }
 
         // Bulk move to trash + restore
         vm.enterSelectionMode(1L)
@@ -239,13 +329,11 @@ class NotesViewModelTest {
         runCurrent()
         assertEquals(setOf(1L, 3L), moved.toSet())
         assertFalse(vm.isSelectionMode.value)
-        coVerify(exactly = 1) { repo.moveToTrash(1L, any()) }
-        coVerify(exactly = 1) { repo.moveToTrash(3L, any()) }
+        coVerify(exactly = 1) { repo.moveNotesToTrash(match { it.toSet() == setOf(1L, 3L) }) }
 
         vm.restoreNotesFromTrash(moved)
         runCurrent()
-        coVerify(exactly = 1) { repo.restoreFromTrash(1L) }
-        coVerify(exactly = 1) { repo.restoreFromTrash(3L) }
+        coVerify(exactly = 1) { repo.restoreNotesFromTrash(match { it.toSet() == setOf(1L, 3L) }) }
 
         // Selecting all visible twice toggles selection off
         vm.enterSelectionMode()
@@ -259,7 +347,7 @@ class NotesViewModelTest {
     }
 
     @Test
-    fun `noteDetailsViewModel skips missing files and prepares audio idempotently across updates`() = runTest(testDispatcher) {
+    fun `noteDetailsViewModel delegates file validation and prepares audio idempotently across updates`() = runTest(testDispatcher) {
         val file1 = File(tempDir, "detail1.m4a").apply { writeBytes(byteArrayOf(1, 2)) }
         val file2 = File(tempDir, "detail2.m4a").apply { writeBytes(byteArrayOf(3, 4)) }
         val missing = File(tempDir, "missing.m4a")
@@ -275,7 +363,7 @@ class NotesViewModelTest {
 
         flow.emit(NoteEntity(7L, "V1", "R1", "S1", missing.absolutePath, NoteStatus.PROCESSING))
         runCurrent()
-        verify(exactly = 0) { player.prepareFile(any()) }
+        verify(exactly = 1) { player.prepareFile(missing) }
 
         flow.emit(NoteEntity(7L, "V2", "R2", "S2", file1.absolutePath, NoteStatus.SYNCED))
         flow.emit(NoteEntity(7L, "V3", "R3", "S3", file1.absolutePath, NoteStatus.SYNCED))
@@ -298,6 +386,8 @@ class NotesViewModelTest {
         var lastFile: File? = null
         var stopped = false
         var cancelled = false
+        var errorListener: (() -> Unit)? = null
+        override fun setOnError(listener: () -> Unit) { errorListener = listener }
 
         override fun start(outputFile: File) {
             lastFile = outputFile

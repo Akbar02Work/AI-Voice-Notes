@@ -65,31 +65,48 @@ object SubscriptionCatalog {
             SubscriptionPeriod.YEARLY to YEARLY_BASE_PLAN_ID,
             SubscriptionPeriod.MONTHLY to MONTHLY_BASE_PLAN_ID
         ).mapNotNull { (period, basePlanId) ->
-            val candidates = offers.filter { it.basePlanId == basePlanId && it.phases.isNotEmpty() }
-            val chosen = candidates.firstOrNull { freeTrialDays(it) != null }
-                ?: candidates.firstOrNull { it.offerId == null }
-                ?: candidates.firstOrNull()
-                ?: return@mapNotNull null
-            val recurring = chosen.phases.lastOrNull { it.recurrenceMode == INFINITE_RECURRING }
-                ?: chosen.phases.last()
-            PaywallPlan(
-                period = period,
-                basePlanId = basePlanId,
-                offerToken = chosen.offerToken,
-                formattedPrice = recurring.formattedPrice,
-                priceMicros = recurring.priceMicros,
-                currencyCode = recurring.currencyCode,
-                freeTrialDays = freeTrialDays(chosen)
-            )
+            val candidates = offers.filter { it.basePlanId == basePlanId }
+                .mapNotNull { offer -> representablePlan(offer, period) }
+            candidates.firstOrNull { it.freeTrialDays != null }
+                ?: candidates.firstOrNull { plan -> offers.any { it.offerToken == plan.offerToken && it.offerId == null } }
         }
+
+    /** Only expose offers whose full terms can be described by this paywall. */
+    private fun representablePlan(offer: SubscriptionOffer, period: SubscriptionPeriod): PaywallPlan? {
+        if (offer.offerToken.isBlank() || offer.phases.size !in 1..2) return null
+        val recurring = offer.phases.last()
+        val expectedPeriod = if (period == SubscriptionPeriod.MONTHLY) "P1M" else "P1Y"
+        if (recurring.recurrenceMode != INFINITE_RECURRING || recurring.billingPeriod != expectedPeriod ||
+            recurring.priceMicros <= 0 || recurring.formattedPrice.isBlank() || recurring.currencyCode.isBlank()
+        ) return null
+        val trial = if (offer.phases.size == 2) {
+            val phase = offer.phases.first()
+            val cycles = when (phase.recurrenceMode) {
+                2 -> phase.billingCycleCount.takeIf { it > 0 } ?: return null
+                3 -> if (phase.billingCycleCount in 0..1) 1 else return null
+                else -> return null
+            }
+            if (phase.priceMicros != 0L ||
+                !Regex("P(?:[0-9]+W)?(?:[0-9]+D)?").matches(phase.billingPeriod)
+            ) return null
+            val days = isoPeriodDays(phase.billingPeriod) ?: return null
+            (days.toLong() * cycles).takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: return null
+        } else null
+        return PaywallPlan(period, offer.basePlanId, offer.offerToken, recurring.formattedPrice,
+            recurring.priceMicros, recurring.currencyCode, trial)
+
+    }
 
     /** Whole-percent saving of the yearly plan over twelve monthly payments, or null if none. */
     fun yearlySavingsPercent(monthly: PaywallPlan?, yearly: PaywallPlan?): Int? {
         if (monthly == null || yearly == null) return null
         if (monthly.currencyCode != yearly.currencyCode || monthly.priceMicros <= 0) return null
-        val twelveMonths = monthly.priceMicros * 12
-        if (yearly.priceMicros >= twelveMonths) return null
-        val percent = ((twelveMonths - yearly.priceMicros) * 100 / twelveMonths).toInt()
+        if (yearly.priceMicros <= 0) return null
+        val twelveMonths = BigDecimal.valueOf(monthly.priceMicros).multiply(BigDecimal.valueOf(12))
+        val annual = BigDecimal.valueOf(yearly.priceMicros)
+        if (annual >= twelveMonths) return null
+        val percent = twelveMonths.subtract(annual).multiply(BigDecimal.valueOf(100))
+            .divideToIntegralValue(twelveMonths).toInt()
         return percent.takeIf { it > 0 }
     }
 
@@ -97,7 +114,7 @@ object SubscriptionCatalog {
     fun formatMonthlyEquivalent(yearly: PaywallPlan, locale: Locale = Locale.getDefault()): String? {
         val currency = runCatching { Currency.getInstance(yearly.currencyCode) }.getOrNull() ?: return null
         val perMonth = BigDecimal.valueOf(yearly.priceMicros)
-            .divide(BigDecimal.valueOf(12_000_000L), 2, RoundingMode.HALF_UP)
+            .divide(BigDecimal.valueOf(12_000_000L), currency.defaultFractionDigits.coerceAtLeast(0), RoundingMode.HALF_UP)
         val format = NumberFormat.getCurrencyInstance(locale).apply {
             this.currency = currency
             maximumFractionDigits = currency.defaultFractionDigits.coerceAtLeast(0)
@@ -106,21 +123,16 @@ object SubscriptionCatalog {
         return format.format(perMonth)
     }
 
-    private fun freeTrialDays(offer: SubscriptionOffer): Int? {
-        val trial = offer.phases.firstOrNull { it.priceMicros == 0L } ?: return null
-        val days = isoPeriodDays(trial.billingPeriod) ?: return null
-        return (days * trial.billingCycleCount.coerceAtLeast(1)).takeIf { it > 0 }
-    }
-
     /** Days in a simple ISO-8601 period such as `P7D`, `P2W`, `P1M` (30 days) or `P1Y`. */
     internal fun isoPeriodDays(period: String): Int? {
         val match = Regex("""P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?""").matchEntire(period)
             ?: return null
         val (years, months, weeks, days) = match.destructured
-        val total = (years.toIntOrNull() ?: 0) * 365 +
-            (months.toIntOrNull() ?: 0) * 30 +
-            (weeks.toIntOrNull() ?: 0) * 7 +
-            (days.toIntOrNull() ?: 0)
-        return total.takeIf { it > 0 }
+        fun parsePart(value: String): Long? = if (value.isEmpty()) 0 else value.toLongOrNull()?.takeIf { it <= Int.MAX_VALUE }
+        val total = (parsePart(years) ?: return null) * 365 +
+            (parsePart(months) ?: return null) * 30 +
+            (parsePart(weeks) ?: return null) * 7 +
+            (parsePart(days) ?: return null)
+        return total.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
     }
 }

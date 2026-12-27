@@ -14,7 +14,7 @@ class Converters {
     @TypeConverter fun fromNoteStatus(value: NoteStatus) = value.name
 }
 
-@Database(entities = [NoteEntity::class], version = 6, exportSchema = false)
+@Database(entities = [NoteEntity::class], version = 7, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
@@ -35,6 +35,14 @@ abstract class AppDatabase : RoomDatabase() {
                 override fun migrate(database: SupportSQLiteDatabase) {
                     database.execSQL("ALTER TABLE notes ADD COLUMN cloudOperationKey TEXT")
                     database.execSQL("ALTER TABLE notes ADD COLUMN processingError TEXT")
+                }
+            },
+            object : Migration(6, 7) {
+                override fun migrate(database: SupportSQLiteDatabase) {
+                    for (column in listOf("processingErrorCode", "processingMode", "requestId",
+                        "requestedMode", "requestedModelId", "cloudConsentId")) {
+                        database.execSQL("ALTER TABLE notes ADD COLUMN $column TEXT")
+                    }
                 }
             }
         )

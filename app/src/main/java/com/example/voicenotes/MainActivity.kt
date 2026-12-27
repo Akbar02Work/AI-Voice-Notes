@@ -32,6 +32,7 @@ import com.example.voicenotes.ui.launch.bindAnimatedSplash
 import com.example.voicenotes.ui.theme.AIVoiceNotesMotion
 import com.example.voicenotes.ui.theme.AIVoiceNotesTheme
 import com.example.voicenotes.util.RecordingStorage
+import com.example.voicenotes.util.ErrorHandler
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 
@@ -42,6 +43,13 @@ class MainActivity : AppCompatActivity() {
 
     private val settingsViewModel: SettingsViewModel by viewModels()
     private var barsDark: Boolean? = null
+
+    @javax.inject.Inject lateinit var billing: dagger.Lazy<com.example.voicenotes.billing.BillingRepository>
+
+    override fun onResume() {
+        super.onResume()
+        if (BuildConfig.CLOUD_API_BASE_URL.isNotBlank()) billing.get().syncPurchases()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -110,6 +118,14 @@ class MainActivity : AppCompatActivity() {
 private fun OnboardingRoute(prefs: UserPreferences, vm: SettingsViewModel) {
     val localModels by vm.localModels.collectAsStateWithLifecycle()
     val isSaving by vm.isSaving.collectAsStateWithLifecycle()
+    val settingsError by vm.settingsError.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(settingsError) {
+        settingsError?.let {
+            android.widget.Toast.makeText(context, ErrorHandler.getLocalizedMessage(context, it), android.widget.Toast.LENGTH_LONG).show()
+            vm.clearSettingsError()
+        }
+    }
     var localModelId by rememberSaveable { mutableStateOf(prefs.selectedLocalModelId) }
 
     SetupScreen(
@@ -117,7 +133,7 @@ private fun OnboardingRoute(prefs: UserPreferences, vm: SettingsViewModel) {
         localModelStates = localModels,
         isSaving = isSaving,
         onLocalModelSelected = { localModelId = it },
-        onLocalModelDownload = vm::downloadLocalModel,
+        onLocalModelDownload = rememberDownloadAction(vm::downloadLocalModel),
         onLocalModelPause = vm::pauseLocalModel,
         onLocalModelCancel = vm::cancelLocalModel,
         onLocalModelDelete = { id ->

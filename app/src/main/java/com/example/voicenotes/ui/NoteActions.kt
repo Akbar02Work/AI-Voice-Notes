@@ -1,7 +1,12 @@
 package com.example.voicenotes.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.example.voicenotes.R
+import com.example.voicenotes.NoteUi
 import com.example.voicenotes.data.NoteStatus
 import com.example.voicenotes.data.ProcessingStage
 import com.example.voicenotes.ui.theme.AIVoiceNotesPillShape
@@ -50,8 +56,8 @@ internal fun RenameNoteDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    var value by remember {
-        mutableStateOf(TextFieldValue(initialTitle, selection = TextRange(initialTitle.length)))
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialTitle, selection = TextRange(0)))
     }
     val focusRequester = remember { FocusRequester() }
     val canSave = value.text.isNotBlank()
@@ -67,7 +73,8 @@ internal fun RenameNoteDialog(
                 value = value,
                 onValueChange = { value = it },
                 label = { Text(stringResource(R.string.edit_title_dialog_label)) },
-                singleLine = true,
+                minLines = 2,
+                maxLines = 3,
                 shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
@@ -90,13 +97,38 @@ internal fun RenameNoteDialog(
     )
 }
 
-internal fun shareNoteText(context: Context, subject: String, text: String, chooserTitle: String) {
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, text)
+// Keep Android IPC small even when a chooser or clipboard makes multiple copies of the text.
+internal const val MAX_SHARED_CHARS = 100_000
+
+private inline fun Context.transferText(text: String, error: Int, block: () -> Unit): Boolean {
+    val message = when {
+        text.length > MAX_SHARED_CHARS -> R.string.note_text_too_long
+        runCatching(block).isFailure -> error
+        else -> return true
     }
-    runCatching { context.startActivity(Intent.createChooser(shareIntent, chooserTitle)) }
+    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    return false
+}
+
+internal fun copyNoteText(context: Context, text: String): Boolean =
+    context.transferText(text, R.string.note_copy_failed) {
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText(null, text))
+    }
+
+internal fun shareNoteText(context: Context, subject: String, text: String): Boolean =
+    context.transferText(text, R.string.note_share_failed) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject.take(256))
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, context.getString(R.string.notes_action_share)))
+    }
+
+// Survive rotations while the picker is open without writing whole transcripts to saved state.
+internal class NoteExportViewModel : ViewModel() {
+    var pendingText: String? = null
 }
 
 /** Saves note text to a user-picked .txt file and reports the result in [snackbarHostState]. */
@@ -104,15 +136,16 @@ internal fun shareNoteText(context: Context, subject: String, text: String, choo
 internal fun rememberNoteTextExporter(snackbarHostState: SnackbarHostState): (title: String, text: String) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingText by rememberSaveable { mutableStateOf<String?>(null) }
+    val export = viewModel<NoteExportViewModel>()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        val text = pendingText
-        pendingText = null
-        if (uri == null || text == null) return@rememberLauncherForActivityResult
+        val text = export.pendingText
+        export.pendingText = null
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    checkNotNull(text)
+                    context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(text) }
                         ?: error("Output stream unavailable")
                 }
             }
@@ -125,10 +158,15 @@ internal fun rememberNoteTextExporter(snackbarHostState: SnackbarHostState): (ti
             )
         }
     }
-    return remember(launcher) {
+    return remember(launcher, export, context) {
         { title, text ->
-            pendingText = text
-            launcher.launch("${sanitizeExportFileName(title)}.txt")
+            export.pendingText = text
+            try {
+                launcher.launch("${sanitizeExportFileName(title)}.txt")
+            } catch (_: RuntimeException) {
+                export.pendingText = null
+                Toast.makeText(context, R.string.note_details_export_failed, Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
@@ -152,8 +190,9 @@ internal fun processingStageLabel(stage: ProcessingStage?): String = stringResou
 )
 
 /** Retry for notes that never finished, reprocess for finished ones; nothing while processing. */
-internal fun reprocessLabelRes(status: NoteStatus): Int? = when (status) {
+internal fun reprocessLabelRes(note: NoteUi): Int? = when (note.status) {
     NoteStatus.PROCESSING -> null
     NoteStatus.SYNCED -> R.string.note_details_action_reprocess
-    NoteStatus.DRAFT, NoteStatus.FAILED -> R.string.note_action_retry
+    NoteStatus.DRAFT -> if (note.processingErrorCode == "AUDIO_ONLY") R.string.process_recording else R.string.note_action_retry
+    NoteStatus.FAILED -> R.string.note_action_retry
 }

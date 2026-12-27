@@ -1,0 +1,19 @@
+<resources>
+    <string name="recording_cancel_title">Удалить запись?</string>
+    <string name="recording_cancel_message">Запись будет удалена без возможности восстановления.</string>
+    <string name="recording_cancel_confirm">Удалить</string>
+    <string name="recording_continue">Продолжить запись</string>
+    <string name="recording_mode_cloud">Выбрана облачная обработка</string>
+    <string name="recording_mode_audio_only">Только запись · модель не выбрана</string>
+    <string name="recording_mode_local">Выбрана обработка на устройстве</string>
+    <plurals name="recording_share_title">
+        <item quantity="one">Поделиться %1$d заметкой?</item>
+        <item quantity="few">Поделиться %1$d заметками?</item>
+        <item quantity="many">Поделиться %1$d заметками?</item>
+        <item quantity="other">Поделиться %1$d заметками?</item>
+    </plurals>
+    <string name="recording_share_cancel">Отмена</string>
+    <string name="recording_minimum">Авторасшифровка от 3 с</string>
+    <string name="recording_cloud_limit">Лимит облака · 30 мин</string>
+    <string name="recording_cloud_over">Больше 30 мин · только аудио</string>
+</resources>

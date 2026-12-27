@@ -1,0 +1,21 @@
+<resources>
+    <string name="retry_cloud_title">Отправить запись в облако?</string>
+    <string name="retry_cloud_body">Отправим аудио для расшифровки и создания краткого содержания. Новая обработка расходует минуты подписки. Если предыдущая обработка ещё идёт, приложение повторит тот же запрос.</string>
+    <string name="retry_cloud_send">Отправить аудио</string>
+    <string name="report_inaccurate">Ошибки в результате</string>
+    <string name="report_offensive">Опасный или оскорбительный текст</string>
+    <string name="report_other">Другая проблема</string>
+    <string name="report_thanks">Спасибо! Сообщение отправлено.</string>
+    <string name="report_by_email">Откроется почтовое приложение. В теме письма будет указана причина обращения. Запись и текст заметки не прикрепляются.</string>
+    <string name="report_privacy">Отправим только выбранную причину. Аудио и текст заметки к сообщению не прикрепляются.</string>
+    <string name="report_error">Не удалось отправить сообщение. Попробуйте позже.</string>
+    <string name="report_email_action">Написать письмо</string>
+    <string name="report_send">Отправить</string>
+    <string name="local_model_storage">Не хватает памяти. Освободите место и повторите загрузку.</string>
+    <string name="process_recording">Расшифровать</string>
+    <string name="transcript_local">Расшифровано на устройстве. Сверьте текст с записью.</string>
+    <string name="transcript_cloud">Расшифровано в облаке. Сверьте текст с записью.</string>
+    <string name="transcript_check">Сверьте текст с записью.</string>
+    <string name="setup_local_start">Голосовые заметки на устройстве</string>
+    <string name="setup_local_hint">Скачайте модель для расшифровки или начните с записи звука.</string>
+</resources>

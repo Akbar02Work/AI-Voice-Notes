@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -19,7 +20,25 @@ fun buildConfigStringLiteral(raw: String): String =
     "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 val configuredCloudApiBaseUrl: String =
-    localProperties.getProperty("cloud.api.base.url")?.trim().orEmpty()
+    (providers.gradleProperty("cloud.api.base.url").orNull
+        ?: localProperties.getProperty("cloud.api.base.url"))?.trim().orEmpty()
+
+val validateReleaseEndpoint by tasks.registering {
+    val endpoint = configuredCloudApiBaseUrl
+    doLast {
+        if (endpoint.isNotEmpty()) {
+            val url = URI(endpoint)
+            val host = url.host?.lowercase().orEmpty()
+            require(url.scheme == "https" && '.' in host && !host.endsWith(".local") &&
+                !host.endsWith(".localhost") && host.any(Char::isLetter) &&
+                url.userInfo == null && url.query == null && url.fragment == null) {
+                "Release Cloud API requires a public HTTPS hostname without credentials, query or fragment"
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(validateReleaseEndpoint) }
 
 // Release signing comes from keystore.properties in the project root (git-ignored).
 // Without that file the release build stays unsigned, so CI and forks still build.

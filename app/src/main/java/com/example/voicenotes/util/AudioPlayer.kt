@@ -30,14 +30,8 @@ class AudioPlayer internal constructor(
     val playerState: StateFlow<AudioPlayerState> = _playerState.asStateFlow()
 
     fun prepareFile(file: File) {
-        if (!file.exists()) {
-            loadToken++; prepareJob?.cancel(); loadingPath = null; releasePlayer(); stopProgressTracker()
-            _playerState.value = AudioPlayerState(error = AppError.AudioFileMissing)
-            return
-        }
         val path = file.absolutePath
         if (preparedPath == path && mediaPlayer != null) {
-            _playerState.update { it.copy(duration = mediaPlayer?.duration?.takeIf { d -> d > 0 } ?: it.duration, currentPosition = 0, isPlaying = false, error = null) }
             return
         }
         if (loadingPath == path && prepareJob?.isActive == true) return
@@ -45,12 +39,11 @@ class AudioPlayer internal constructor(
     }
 
     fun playFile(file: File) {
-        if (!file.exists()) {
-            stop(resetDuration = true)
-            _playerState.value = AudioPlayerState(error = AppError.AudioFileMissing)
+        val path = file.absolutePath
+        if (loadingPath == path && prepareJob?.isActive == true) {
+            _playerState.update { it.copy(playWhenReady = true) }
             return
         }
-        val path = file.absolutePath
         val existing = mediaPlayer
         if (existing != null && preparedPath == path) {
             try {
@@ -74,7 +67,10 @@ class AudioPlayer internal constructor(
         val path = file.absolutePath
         val token = ++loadToken
         prepareJob?.cancel()
+        releasePlayer()
+        stopProgressTracker()
         loadingPath = path
+        _playerState.value = AudioPlayerState(isPreparing = true, playWhenReady = autoStart)
         prepareJob = scope.launch {
             var created: MediaPlayer? = null
             try {
@@ -84,7 +80,7 @@ class AudioPlayer internal constructor(
                 releasePlayer()
                 mediaPlayer = player; preparedPath = path; loadingPath = null
                 val duration = player.duration.coerceAtLeast(0)
-                if (autoStart) {
+                if (_playerState.value.playWhenReady) {
                     player.start()
                     _playerState.value = AudioPlayerState(isPlaying = true, duration = duration)
                     startProgressTracker()
@@ -99,17 +95,22 @@ class AudioPlayer internal constructor(
                 loadingPath = null
                 releasePlayer()
                 val action = if (autoStart) "play" else "load"
-                _playerState.value = AudioPlayerState(error = AppError.Unknown("Failed to $action audio: ${e.message}"))
+                _playerState.value = AudioPlayerState(error = if (e is java.io.FileNotFoundException) AppError.AudioFileMissing else AppError.Unknown("Failed to $action audio"))
             }
         }
     }
 
     fun pause() {
+        if (_playerState.value.isPreparing) {
+            _playerState.update { it.copy(playWhenReady = false) }
+            return
+        }
         val player = mediaPlayer ?: return
         if (runCatching { player.isPlaying }.getOrDefault(false)) {
-            runCatching { player.pause() }
-            _playerState.update { it.copy(isPlaying = false) }
-            stopProgressTracker()
+            if (runCatching { player.pause() }.isSuccess) {
+                _playerState.update { it.copy(isPlaying = false, currentPosition = runCatching { player.currentPosition }.getOrDefault(it.currentPosition)) }
+                stopProgressTracker()
+            }
         }
     }
 
@@ -150,10 +151,28 @@ class AudioPlayer internal constructor(
     }
 
     private fun createPlayer(file: File): MediaPlayer {
+        if (!file.isFile) throw java.io.FileNotFoundException()
         val player = mediaPlayerFactory()
         return try {
             dataSourceBinder(player, file)
-            player.setOnCompletionListener { stopProgressTracker(); _playerState.update { it.copy(isPlaying = false, currentPosition = 0) } }
+            player.setOnCompletionListener { completed ->
+                scope.launch {
+                    if (mediaPlayer === completed) {
+                        stopProgressTracker()
+                        _playerState.update { it.copy(isPlaying = false, currentPosition = 0) }
+                    }
+                }
+            }
+            player.setOnErrorListener { failed, _, _ ->
+                scope.launch {
+                    if (mediaPlayer === failed) {
+                        stopProgressTracker()
+                        releasePlayer()
+                        _playerState.value = AudioPlayerState(error = AppError.Unknown("Audio playback failed"))
+                    }
+                }
+                true
+            }
             player.prepare()
             player
         } catch (e: Exception) {
@@ -185,4 +204,11 @@ class AudioPlayer internal constructor(
     private fun stopProgressTracker() { progressJob?.cancel(); progressJob = null }
 }
 
-data class AudioPlayerState(val isPlaying: Boolean = false, val currentPosition: Int = 0, val duration: Int = 0, val error: AppError? = null)
+data class AudioPlayerState(
+    val isPlaying: Boolean = false,
+    val currentPosition: Int = 0,
+    val duration: Int = 0,
+    val error: AppError? = null,
+    val isPreparing: Boolean = false,
+    val playWhenReady: Boolean = false
+)

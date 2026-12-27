@@ -25,6 +25,7 @@ class LocalAiService @Inject constructor(
     // release and LLM inference must not block it.
     override suspend fun transcribe(audio: AudioInput, modelId: String?): String = withContext(Dispatchers.Default) {
         TranscriptCase.normalize(transcriber.transcribe(audio.file, modelManager.resolveInstalledForProcessing(modelId)))
+            .replaceFirstChar { it.titlecase() }
     }
 
     override suspend fun releaseTranscriber() = withContext(Dispatchers.Default) {
@@ -43,7 +44,7 @@ class LocalAiService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            runCatching { Log.w(TAG, "On-device LLM summarization failed; falling back to extractive summary", e) }
+            runCatching { Log.w(TAG, "On-device LLM summarization failed; falling back to extractive summary") }
             null
         }
     }
@@ -55,4 +56,6 @@ class LocalAiService @Inject constructor(
     }
 }
 
-class LocalInferenceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class LocalInferenceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+class NoSpeechException : LocalInferenceException("No speech was recognized")

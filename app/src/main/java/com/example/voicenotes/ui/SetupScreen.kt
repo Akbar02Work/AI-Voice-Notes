@@ -43,9 +43,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.voicenotes.BuildConfig
 import com.example.voicenotes.R
 import com.example.voicenotes.ai.LocalModelCatalog
 import com.example.voicenotes.ai.LocalModelState
@@ -162,6 +162,7 @@ fun SetupScreen(
             targetState = step,
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = bottomContentPadding)
                 .consumeWindowInsets(innerPadding),
             transitionSpec = {
                 if (reducedMotion) {
@@ -182,13 +183,11 @@ fun SetupScreen(
             when (currentStep) {
                 OnboardingStep.MODE_CHOICE -> ProcessingModeChoiceStep(
                     topPadding = topContentPadding,
-                    bottomPadding = bottomContentPadding,
                     onSelectOnDevice = { step = OnboardingStep.LOCAL_MODEL },
                     onSelectCloud = { showPremiumSheet = true }
                 )
                 OnboardingStep.LOCAL_MODEL -> LocalModelSetupStep(
                     topPadding = topContentPadding,
-                    bottomPadding = bottomContentPadding,
                     localModelStates = localModelStates,
                     selectedProfileId = validSelectedProfileId,
                     onSelect = onLocalModelSelected,
@@ -285,7 +284,6 @@ private fun OnboardingTopBar(
 @Composable
 private fun ProcessingModeChoiceStep(
     topPadding: Dp,
-    bottomPadding: Dp,
     onSelectOnDevice: () -> Unit,
     onSelectCloud: () -> Unit
 ) {
@@ -300,7 +298,7 @@ private fun ProcessingModeChoiceStep(
                 start = spacing.screenHorizontal,
                 end = spacing.screenHorizontal,
                 top = topPadding + spacing.small,
-                bottom = bottomPadding + spacing.small
+                bottom = spacing.small
             ),
         verticalArrangement = Arrangement.spacedBy(spacing.large)
     ) {
@@ -309,13 +307,13 @@ private fun ProcessingModeChoiceStep(
             verticalArrangement = Arrangement.spacedBy(spacing.small)
         ) {
             Text(
-                text = stringResource(R.string.setup_step1_title),
+                text = stringResource(if (BuildConfig.CLOUD_API_BASE_URL.isBlank()) R.string.setup_local_start else R.string.setup_step1_title),
                 style = MaterialTheme.typography.headlineMedium,
                 color = cs.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = stringResource(R.string.setup_step1_subtitle),
+                text = stringResource(if (BuildConfig.CLOUD_API_BASE_URL.isBlank()) R.string.setup_local_hint else R.string.setup_step1_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant
             )
@@ -342,7 +340,7 @@ private fun ProcessingModeChoiceStep(
             onClick = onSelectOnDevice
         )
 
-        ModeChoiceCard(
+        if (BuildConfig.CLOUD_API_BASE_URL.isNotBlank()) ModeChoiceCard(
             title = stringResource(R.string.setup_mode_cloud_title),
             badgeText = stringResource(R.string.setup_badge_premium),
             badgeIcon = Icons.Outlined.AutoAwesome,
@@ -368,6 +366,7 @@ private fun ProcessingModeChoiceStep(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ModeChoiceCard(
     title: String,
     badgeText: String,
@@ -412,34 +411,36 @@ private fun ModeChoiceCard(
                     }
                 }
 
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Surface(
-                    shape = CircleShape,
-                    color = badgeContainerColor,
-                    contentColor = badgeContentColor
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeContainerColor,
+                        contentColor = badgeContentColor
                     ) {
-                        if (badgeIcon != null) {
-                            Icon(badgeIcon, null, Modifier.size(14.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (badgeIcon != null) {
+                                Icon(badgeIcon, null, Modifier.size(14.dp))
+                            }
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
                     }
                 }
             }
@@ -471,7 +472,6 @@ private fun ModeChoiceCard(
 @Composable
 private fun LocalModelSetupStep(
     topPadding: Dp,
-    bottomPadding: Dp,
     localModelStates: List<LocalModelState>,
     selectedProfileId: String?,
     onSelect: (String) -> Unit,
@@ -491,7 +491,7 @@ private fun LocalModelSetupStep(
                 start = spacing.screenHorizontal,
                 end = spacing.screenHorizontal,
                 top = topPadding + spacing.small,
-                bottom = bottomPadding + spacing.small
+                bottom = spacing.small
             ),
         verticalArrangement = Arrangement.spacedBy(spacing.medium)
     ) {
@@ -544,14 +544,7 @@ private fun OnboardingBottomBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to Color.Transparent,
-                    0.26f to cs.surface.copy(alpha = 0.88f),
-                    0.52f to cs.surface,
-                    1.0f to cs.surface
-                )
-            )
+            .background(cs.surface)
     ) {
         Column(
             modifier = Modifier
@@ -560,7 +553,7 @@ private fun OnboardingBottomBar(
                 .padding(
                     start = spacing.screenHorizontal,
                     end = spacing.screenHorizontal,
-                    top = 20.dp,
+                    top = spacing.small,
                     bottom = spacing.small
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,

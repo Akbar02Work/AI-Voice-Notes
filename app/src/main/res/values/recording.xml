@@ -1,0 +1,17 @@
+<resources>
+    <string name="recording_cancel_title">Discard recording?</string>
+    <string name="recording_cancel_message">This recording will be permanently deleted.</string>
+    <string name="recording_cancel_confirm">Discard</string>
+    <string name="recording_continue">Continue recording</string>
+    <string name="recording_mode_cloud">Cloud processing selected</string>
+    <string name="recording_mode_audio_only">Audio only · no model selected</string>
+    <string name="recording_mode_local">On-device processing selected</string>
+    <plurals name="recording_share_title">
+        <item quantity="one">Share %1$d note?</item>
+        <item quantity="other">Share %1$d notes?</item>
+    </plurals>
+    <string name="recording_share_cancel">Cancel</string>
+    <string name="recording_minimum">3 s for automatic transcription</string>
+    <string name="recording_cloud_limit">Cloud limit · 30 min</string>
+    <string name="recording_cloud_over">Over 30 min · audio only</string>
+</resources>

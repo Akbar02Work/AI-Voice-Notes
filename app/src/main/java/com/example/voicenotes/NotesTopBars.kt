@@ -57,6 +57,7 @@ internal fun NotesTopHeader(
     trashedCount: Int,
     canSelectNotes: Boolean,
     canSearch: Boolean,
+    recordingLocked: Boolean = false,
     reducedMotion: Boolean,
     scrollBehavior: TopAppBarScrollBehavior,
     searchFocusRequester: FocusRequester,
@@ -220,7 +221,7 @@ internal fun NotesTopHeader(
                         icon = Icons.Default.MoreVert,
                         contentDescription = stringResource(R.string.cd_more_options),
                         onClick = { overflowExpanded = true },
-                        enabled = !isSearchActive
+                        enabled = !isSearchActive && !recordingLocked
                     )
                     AppOverflowMenu(
                         expanded = overflowExpanded,

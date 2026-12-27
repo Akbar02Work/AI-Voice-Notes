@@ -1,0 +1,4 @@
+<resources>
+    <string name="billing_no_supported_plans">No subscription plans with displayable terms are available right now.</string>
+    <string name="billing_purchase_uncertain">Google Play could not confirm the purchase. Check your subscription in Google Play, then restore the purchase before trying again.</string>
+</resources>

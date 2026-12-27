@@ -14,12 +14,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @HiltViewModel
 class SettingsViewModel : ViewModel {
     private val userPreferencesRepository: UserPreferencesRepository
     private val localModelManager: LocalModelGateway
     private val cloudAiService: CloudAiService?
+    private val modelOpsDispatcher: CoroutineDispatcher
+    private val modelOps = Mutex()
 
     @Inject
     constructor(
@@ -30,15 +34,18 @@ class SettingsViewModel : ViewModel {
         this.userPreferencesRepository = userPreferencesRepository
         this.localModelManager = localModelManager
         this.cloudAiService = cloudAiService
+        this.modelOpsDispatcher = Dispatchers.IO
     }
 
     internal constructor(
         userPreferencesRepository: UserPreferencesRepository,
-        localModelManager: LocalModelGateway
+        localModelManager: LocalModelGateway,
+        modelOpsDispatcher: CoroutineDispatcher = Dispatchers.IO
     ) : super() {
         this.userPreferencesRepository = userPreferencesRepository
         this.localModelManager = localModelManager
         this.cloudAiService = null
+        this.modelOpsDispatcher = modelOpsDispatcher
     }
 
     internal val launchSession = LaunchSession()
@@ -72,8 +79,8 @@ class SettingsViewModel : ViewModel {
     private val _isRefreshingQuota = MutableStateFlow(false)
     val isRefreshingQuota: StateFlow<Boolean> = _isRefreshingQuota.asStateFlow()
 
-    private val _cloudError = MutableStateFlow<AppError?>(null)
-    val cloudError: StateFlow<AppError?> = _cloudError.asStateFlow()
+    private val _settingsError = MutableStateFlow<AppError?>(null)
+    val settingsError: StateFlow<AppError?> = _settingsError.asStateFlow()
 
     val cloudBaseUrl: String
         get() = cloudAiService?.baseUrl ?: BuildConfig.CLOUD_API_BASE_URL
@@ -83,20 +90,20 @@ class SettingsViewModel : ViewModel {
     fun setManualAppColor(color: AppColor, customArgb: Int? = null) { viewModelScope.launch { userPreferencesRepository.setManualAppColor(color, customArgb) } }
     fun setNoteCardDensity(density: NoteCardDensity) { viewModelScope.launch { userPreferencesRepository.setNoteCardDensity(density) } }
     fun setInferenceMode(mode: InferenceMode) { viewModelScope.launch { userPreferencesRepository.setInferenceMode(mode) } }
-    fun clearCloudError() { _cloudError.value = null }
+    fun clearSettingsError() { _settingsError.value = null }
 
     fun refreshCloudQuota() {
         if (_isRefreshingQuota.value) return
         viewModelScope.launch {
             _isRefreshingQuota.value = true
-            _cloudError.value = null
+            _settingsError.value = null
             try {
                 val service = cloudAiService ?: throw CloudNotConfiguredException()
                 service.refreshQuota()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _cloudError.value = ErrorHandler.fromException(e)
+                _settingsError.value = ErrorHandler.fromException(e)
             } finally {
                 _isRefreshingQuota.value = false
             }
@@ -105,7 +112,7 @@ class SettingsViewModel : ViewModel {
 
     fun disconnectCloud() {
         viewModelScope.launch {
-            _cloudError.value = null
+            _settingsError.value = null
             try {
                 if (cloudAiService != null) {
                     cloudAiService.disconnect()
@@ -115,7 +122,7 @@ class SettingsViewModel : ViewModel {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _cloudError.value = ErrorHandler.fromException(e)
+                _settingsError.value = ErrorHandler.fromException(e)
             }
         }
     }
@@ -125,7 +132,7 @@ class SettingsViewModel : ViewModel {
         if (_isRefreshingQuota.value) return
         viewModelScope.launch {
             _isRefreshingQuota.value = true
-            _cloudError.value = null
+            _settingsError.value = null
             try {
                 val service = cloudAiService ?: throw CloudNotConfiguredException()
                 service.authenticate(purchaseToken = purchaseToken)
@@ -133,7 +140,7 @@ class SettingsViewModel : ViewModel {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _cloudError.value = ErrorHandler.fromException(e)
+                _settingsError.value = ErrorHandler.fromException(e)
             } finally {
                 _isRefreshingQuota.value = false
             }
@@ -145,53 +152,68 @@ class SettingsViewModel : ViewModel {
         userPreferencesRepository.setOnboardingCompleted(true)
     }
 
-    /** Onboarding finished by buying Cloud Premium; the purchase already switched to CLOUD. */
+    /** Onboarding finished by buying Cloud Premium; the user confirmed cloud processing. */
     fun completeCloudSetup() = runSaving {
         userPreferencesRepository.setInferenceMode(InferenceMode.CLOUD)
         userPreferencesRepository.setOnboardingCompleted(true)
     }
 
     fun markLaunchWelcomeSeen() { viewModelScope.launch { runCatching { userPreferencesRepository.setLaunchWelcomeSeen(true) } } }
-    // download/pause/cancel touch the disk and block on WorkManager; run them off the main
-    // thread, one at a time, so rapid taps are applied in the order they were made.
-    private val modelOpsDispatcher = Dispatchers.IO.limitedParallelism(1)
-    fun downloadLocalModel(modelId: String) { viewModelScope.launch(modelOpsDispatcher) { localModelManager.download(modelId) } }
-    fun pauseLocalModel(modelId: String) { viewModelScope.launch(modelOpsDispatcher) { localModelManager.pause(modelId) } }
-    fun cancelLocalModel(modelId: String) { viewModelScope.launch(modelOpsDispatcher) { localModelManager.cancel(modelId) } }
+
+    // Keep an entire action ordered across suspensions, including DataStore and model eviction.
+    private suspend fun withModelFiles(action: suspend () -> Unit) {
+        try {
+            modelOps.withLock { withContext(modelOpsDispatcher) { action() } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            _settingsError.value = ErrorHandler.fromException(error)
+        }
+    }
+
+    fun downloadLocalModel(modelId: String) {
+        viewModelScope.launch { withModelFiles { localModelManager.download(modelId) } }
+    }
+
+    fun pauseLocalModel(modelId: String) {
+        viewModelScope.launch { withModelFiles { localModelManager.pause(modelId) } }
+    }
+
+    fun cancelLocalModel(modelId: String) {
+        viewModelScope.launch { withModelFiles { localModelManager.cancel(modelId) } }
+    }
 
     fun deleteLocalModel(modelId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val resolvedId = LocalModelCatalog.resolveProfileId(modelId) ?: modelId
-            val prefs = userPreferencesRepository.getPreferences()
-            val currentResolved = LocalModelCatalog.resolveProfileId(prefs.selectedLocalModelId) ?: prefs.selectedLocalModelId
-            if (currentResolved == resolvedId) {
-                userPreferencesRepository.setSelectedLocalModelId(null)
+        viewModelScope.launch {
+            withModelFiles {
+                val resolvedId = LocalModelCatalog.resolveProfileId(modelId) ?: modelId
+                localModelManager.delete(resolvedId)
+                val selected = userPreferencesRepository.getPreferences().selectedLocalModelId
+                if ((LocalModelCatalog.resolveProfileId(selected) ?: selected) == resolvedId) {
+                    userPreferencesRepository.setSelectedLocalModelId(null)
+                }
             }
-            localModelManager.delete(resolvedId)
         }
+    }
+
+    private suspend fun selectModel(modelId: String?, completeOnboarding: Boolean) = withModelFiles {
+        val installed = localModelManager.installedModel(modelId)
+        userPreferencesRepository.selectLocalModel(installed.profile.id, completeOnboarding)
     }
 
     fun activateLocalModel(modelId: String) {
-        viewModelScope.launch {
-            if (runCatching { localModelManager.installedModel(modelId) }.isFailure) return@launch
-            val resolvedId = LocalModelCatalog.resolveProfileId(modelId) ?: modelId
-            userPreferencesRepository.setSelectedLocalModelId(resolvedId)
-            userPreferencesRepository.setInferenceMode(InferenceMode.LOCAL)
-        }
+        viewModelScope.launch { selectModel(modelId, completeOnboarding = false) }
     }
 
     fun completeLocalSetup(modelId: String?) = runSaving {
-        if (runCatching { localModelManager.installedModel(modelId) }.isFailure) return@runSaving
-        val resolvedId = LocalModelCatalog.resolveProfileId(modelId) ?: modelId
-        userPreferencesRepository.setInferenceMode(InferenceMode.LOCAL)
-        userPreferencesRepository.setSelectedLocalModelId(resolvedId)
-        userPreferencesRepository.setOnboardingCompleted(true)
+        selectModel(modelId, completeOnboarding = true)
     }
 
     private fun runSaving(block: suspend () -> Unit) {
         viewModelScope.launch {
             savingCounter.incrementAndGet(); _isSaving.value = true
             try { block() } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _settingsError.value = ErrorHandler.fromException(e) }
             finally { _isSaving.value = savingCounter.decrementAndGet().coerceAtLeast(0) > 0 }
         }
     }

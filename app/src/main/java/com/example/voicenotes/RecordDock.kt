@@ -44,12 +44,20 @@ private val RECORD_ACTION_BUTTON_SIZE = 52.dp
 @Composable
 internal fun FloatingRecordingTimerPill(
     durationMsFlow: StateFlow<Long>,
+    cloud: Boolean,
+    canTranscribe: Boolean,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     val durationMs by durationMsFlow.collectAsStateWithLifecycle()
     val formatted = remember(durationMs / 1_000L) { formatRecordingDuration(durationMs) }
+    val hint = when {
+        canTranscribe && durationMs < MIN_RECORDING_DURATION_MS -> stringResource(R.string.recording_minimum)
+        cloud && durationMs > 30 * 60_000L -> stringResource(R.string.recording_cloud_over)
+        cloud && durationMs >= 29 * 60_000L -> stringResource(R.string.recording_cloud_limit)
+        else -> null
+    }
     val timerDesc = stringResource(R.string.cd_recording_timer, formatted)
     val dotAlpha = if (reducedMotion) {
         1f
@@ -91,6 +99,9 @@ internal fun FloatingRecordingTimerPill(
                 color = cs.onSurface,
                 maxLines = 1
             )
+            if (hint != null) {
+                Text(hint, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

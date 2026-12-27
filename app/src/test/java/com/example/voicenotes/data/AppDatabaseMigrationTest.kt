@@ -29,14 +29,14 @@ class AppDatabaseMigrationTest {
     @Before
     @After
     fun deleteTestDatabases() {
-        for (version in 1..5) {
+        for (version in 1..6) {
             context.deleteDatabase("$TEST_DATABASE-$version")
         }
     }
 
     @Test
     fun allSupportedMigrationsPreserveLegacyDataAndApplyDefaults() = runBlocking {
-        for (version in 1..5) {
+        for (version in 1..6) {
             assertMigrationPreservesNotes(version)
         }
     }
@@ -52,11 +52,10 @@ class AppDatabaseMigrationTest {
             )
             val defaultTitleId = dao.insertNote(interrupted)
             val customTitleId = dao.insertNote(interrupted.copy(title = "My title", summary = "Previous summary"))
-            val activeId = dao.insertNote(interrupted)
+            val activeId = dao.insertNote(interrupted.copy(requestId = "pending", requestedMode = "LOCAL"))
 
-            dao.recoverInterruptedProcessingNotes(
-                listOf(activeId), NoteStatus.PROCESSING, NoteStatus.DRAFT, "Processing...", "Draft note"
-            )
+            dao.recoverInterruptedProcessingNotes()
+            assertEquals(listOf(activeId), dao.pendingRequests().map { it.id })
 
             val restored = checkNotNull(dao.getNoteById(defaultTitleId))
             val custom = checkNotNull(dao.getNoteById(customTitleId))
@@ -85,7 +84,9 @@ class AppDatabaseMigrationTest {
                 status = if (version >= 3) NoteStatus.entries[index % NoteStatus.entries.size] else NoteStatus.SYNCED,
                 isPinned = version >= 4 && index % 3 == 0,
                 timestamp = random.nextLong(),
-                deletedAt = null
+                deletedAt = null,
+                cloudOperationKey = if (version >= 6) "key-$index" else null,
+                processingError = if (version >= 6) "error-$index" else null
             )
         }
         val name = "$TEST_DATABASE-$version"
@@ -100,6 +101,7 @@ class AppDatabaseMigrationTest {
                             if (version >= 3) add("status")
                             if (version >= 4) add("isPinned")
                             if (version >= 5) add("deletedAt")
+                            if (version >= 6) addAll(listOf("cloudOperationKey", "processingError"))
                         }
                         db.execSQL(
                             """
@@ -111,6 +113,7 @@ class AppDatabaseMigrationTest {
                                 ${if (version >= 3) ", status TEXT NOT NULL" else ""}
                                 ${if (version >= 4) ", isPinned INTEGER NOT NULL DEFAULT 0" else ""}
                                 ${if (version >= 5) ", deletedAt INTEGER DEFAULT NULL" else ""}
+                                ${if (version >= 6) ", cloudOperationKey TEXT, processingError TEXT" else ""}
                             )
                             """.trimIndent()
                         )
@@ -121,6 +124,7 @@ class AppDatabaseMigrationTest {
                                 if (version >= 3) add(row.status.name)
                                 if (version >= 4) add(if (row.isPinned) 1 else 0)
                                 if (version >= 5) add(null)
+                                if (version >= 6) { add(row.cloudOperationKey); add(row.processingError) }
                             }
                             db.execSQL(
                                 "INSERT INTO notes (${columns.joinToString()}) " +

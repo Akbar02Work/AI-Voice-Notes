@@ -2,7 +2,7 @@ package com.example.voicenotes.util
 
 import android.media.MediaMetadataRetriever
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -11,35 +11,26 @@ object AudioDurationCache {
 
     private data class Key(val path: String, val length: Long, val lastModified: Long)
 
-    private val cache = ConcurrentHashMap<Key, Long>()
+    // Bound the cache even when a phone has a very large library.
+    private val cache = LruCache<Key, Long>(256)
+    private val metadataDispatcher = Dispatchers.IO.limitedParallelism(2)
+    internal data class AudioInfo(val durationMs: Long?)
 
     fun isUnderShortDurationThreshold(durationMs: Long): Boolean =
         durationMs in 1L until SHORT_DURATION_THRESHOLD_MS
 
-    fun getCachedDurationMs(audioPath: String): Long? {
-        val key = buildFileKey(audioPath) ?: return null
-        return cache[key]?.takeIf { it > 0L }
-    }
+    suspend fun resolveDurationMs(audioPath: String): Long? = inspect(audioPath)?.durationMs
 
-    suspend fun resolveDurationMs(audioPath: String): Long? {
-        if (audioPath.isBlank()) return null
-        return withContext(Dispatchers.IO) {
-            val key = buildFileKey(audioPath) ?: return@withContext null
-            cache[key]?.takeIf { it > 0L }?.let { return@withContext it }
-            val durationMs = readDurationMs(audioPath)
-            if (durationMs > 0L) {
-                cache[key] = durationMs
-                durationMs
-            } else {
-                null
-            }
-        }
+    internal suspend fun inspect(audioPath: String): AudioInfo? = withContext(metadataDispatcher) {
+        val key = buildFileKey(audioPath) ?: return@withContext null
+        val duration = cache.get(key) ?: readDurationMs(audioPath).also { cache.put(key, it) }
+        AudioInfo(duration.takeIf { it > 0L })
     }
 
     private fun buildFileKey(audioPath: String): Key? {
         if (audioPath.isBlank()) return null
         val file = File(audioPath)
-        val length = runCatching { if (file.exists()) file.length() else 0L }.getOrDefault(0L)
+        val length = runCatching { if (file.isFile) file.length() else 0L }.getOrDefault(0L)
         if (length <= 0L) return null
         val lastModified = runCatching { file.lastModified() }.getOrDefault(0L)
         return Key(audioPath, length, lastModified)
