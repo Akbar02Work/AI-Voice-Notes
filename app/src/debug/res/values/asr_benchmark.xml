@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asr_benchmark_title">Compare speech models</string>
+    <string name="asr_benchmark_entry_description">Test offline transcription speed and accuracy</string>
+    <string name="asr_benchmark_parakeet" translatable="false">NVIDIA Parakeet TDT-CTC 110M INT8</string>
+    <string name="asr_benchmark_back">Back</string>
+    <string name="asr_benchmark_reference">English text to read</string>
+    <string name="asr_benchmark_reference_hint">Read this aloud or paste your own text. It serves as the reference for word error rate (WER).</string>
+    <string name="asr_benchmark_record">Record sample</string>
+    <string name="asr_benchmark_stop_recording">Finish recording</string>
+    <string name="asr_benchmark_record_again">Record again</string>
+    <string name="asr_benchmark_recording_time">Recording · %1$.1f s</string>
+    <string name="asr_benchmark_finishing_recording">Finishing recording…</string>
+    <string name="asr_benchmark_recording_length">Shared recording · %1$.1f s</string>
+    <string name="asr_benchmark_play">Play recording</string>
+    <string name="asr_benchmark_stop_playback">Stop playback</string>
+    <string name="asr_benchmark_permission_error">Allow microphone access to record the sample.</string>
+    <string name="asr_benchmark_start_error">Could not start recording.</string>
+    <string name="asr_benchmark_recording_error">Could not save this recording. Try again and read a few words before stopping.</string>
+    <string name="asr_benchmark_playback_error">Could not play the recording.</string>
+    <string name="asr_benchmark_download">Download model</string>
+    <string name="asr_benchmark_download_size">Download · %1$s</string>
+    <string name="asr_benchmark_downloaded">Ready on device · %1$s</string>
+    <string name="asr_benchmark_transcribe">Transcribe recording</string>
+    <string name="asr_benchmark_transcribe_again">Run again</string>
+    <string name="asr_benchmark_timing_hint">Each run includes model loading and offline transcription of the same recording.</string>
+    <string name="asr_benchmark_running">Transcribing · %1$.1f s</string>
+    <string name="asr_benchmark_finished">Finished in %1$.2f s</string>
+    <string name="asr_benchmark_words">Words · %1$d</string>
+    <string name="asr_benchmark_tokens">Model tokens · %1$d</string>
+    <string name="asr_benchmark_speed">%1$.2f× real time</string>
+    <string name="asr_benchmark_wer">Word error rate · %1$.1f%%</string>
+    <string name="asr_benchmark_no_speech">No speech recognized.</string>
+    <string name="asr_benchmark_run_error">Could not transcribe the recording. %1$s</string>
+</resources>

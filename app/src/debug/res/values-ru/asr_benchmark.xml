@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asr_benchmark_title">Сравнение моделей речи</string>
+    <string name="asr_benchmark_entry_description">Проверка скорости и точности офлайн-расшифровки</string>
+    <string name="asr_benchmark_back">Назад</string>
+    <string name="asr_benchmark_reference">Английский текст для чтения</string>
+    <string name="asr_benchmark_reference_hint">Прочитайте вслух или вставьте свой текст. По нему считается доля ошибок в словах (WER).</string>
+    <string name="asr_benchmark_record">Записать образец</string>
+    <string name="asr_benchmark_stop_recording">Завершить запись</string>
+    <string name="asr_benchmark_record_again">Перезаписать</string>
+    <string name="asr_benchmark_recording_time">Идёт запись · %1$.1f с</string>
+    <string name="asr_benchmark_finishing_recording">Завершаем запись…</string>
+    <string name="asr_benchmark_recording_length">Общая запись · %1$.1f с</string>
+    <string name="asr_benchmark_play">Прослушать запись</string>
+    <string name="asr_benchmark_stop_playback">Остановить воспроизведение</string>
+    <string name="asr_benchmark_permission_error">Разрешите доступ к микрофону, чтобы записать образец.</string>
+    <string name="asr_benchmark_start_error">Не удалось начать запись.</string>
+    <string name="asr_benchmark_recording_error">Не удалось сохранить запись. Попробуйте ещё раз и произнесите несколько слов перед остановкой.</string>
+    <string name="asr_benchmark_playback_error">Не удалось воспроизвести запись.</string>
+    <string name="asr_benchmark_download">Скачать модель</string>
+    <string name="asr_benchmark_download_size">Загрузка · %1$s</string>
+    <string name="asr_benchmark_downloaded">Готова к работе · %1$s</string>
+    <string name="asr_benchmark_transcribe">Расшифровать запись</string>
+    <string name="asr_benchmark_transcribe_again">Запустить ещё раз</string>
+    <string name="asr_benchmark_timing_hint">Время включает загрузку модели в память и офлайн-расшифровку одной и той же записи.</string>
+    <string name="asr_benchmark_running">Идёт расшифровка · %1$.1f с</string>
+    <string name="asr_benchmark_finished">Готово за %1$.2f с</string>
+    <string name="asr_benchmark_words">Слов · %1$d</string>
+    <string name="asr_benchmark_tokens">Токенов модели · %1$d</string>
+    <string name="asr_benchmark_speed">%1$.2f× от скорости записи</string>
+    <string name="asr_benchmark_wer">Доля ошибок в словах · %1$.1f%%</string>
+    <string name="asr_benchmark_no_speech">Речь не распознана.</string>
+    <string name="asr_benchmark_run_error">Не удалось расшифровать запись. %1$s</string>
+</resources>
