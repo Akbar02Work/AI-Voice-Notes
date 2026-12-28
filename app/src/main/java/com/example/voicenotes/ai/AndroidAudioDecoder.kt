@@ -12,6 +12,7 @@ import javax.inject.Inject
 
 class AndroidAudioDecoder @Inject constructor() {
 
+    /** The samples are valid only during onPcmChunk. Copy them if they need to be retained. */
     fun decode(audioFile: File, onPcmChunk: (samples: FloatArray, sampleRate: Int) -> Unit) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -52,6 +53,7 @@ class AndroidAudioDecoder @Inject constructor() {
         var outputEnded = false
         var outputFormat = inputFormat
         var idleDrains = 0
+        var pcm: FloatArray? = null
 
         while (!outputEnded) {
             if (Thread.currentThread().isInterrupted) {
@@ -91,7 +93,8 @@ class AndroidAudioDecoder @Inject constructor() {
                         val sr = outputFormat.intValue(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE)
                         val ch = outputFormat.intValue(MediaFormat.KEY_CHANNEL_COUNT, 1)
                         val enc = outputFormat.intValue(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                        onPcmChunk(decodePcm(outBuf.slice(), ch, enc), sr)
+                        pcm = decodePcm(outBuf, ch, enc, pcm)
+                        onPcmChunk(pcm, sr)
                     }
                     outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     codec.releaseOutputBuffer(outputIndex, false)
@@ -100,7 +103,12 @@ class AndroidAudioDecoder @Inject constructor() {
         }
     }
 
-    internal fun decodePcm(buffer: ByteBuffer, channelCount: Int, encoding: Int): FloatArray {
+    internal fun decodePcm(
+        buffer: ByteBuffer,
+        channelCount: Int,
+        encoding: Int,
+        reuse: FloatArray? = null
+    ): FloatArray {
         require(channelCount > 0)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         val sampleBytes = when (encoding) {
@@ -112,16 +120,17 @@ class AndroidAudioDecoder @Inject constructor() {
         val totalSamples = buffer.remaining() / sampleBytes
         val frames = totalSamples / channelCount
         val pos = buffer.position()
-        val out = if (buffer.hasArray()) {
+        val out = reuse?.takeIf { it.size == frames } ?: FloatArray(frames)
+        if (buffer.hasArray()) {
             val arr = buffer.array()
             var bi = buffer.arrayOffset() + pos
             when (encoding) {
-                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(frames, channelCount) {
+                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(out, channelCount) {
                     val s = ((arr[bi].toInt() and 0xff) or (arr[bi + 1].toInt() shl 8)).toShort()
                     bi += 2; s / 32768f
                 }
-                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(frames, channelCount) { ((arr[bi++].toInt() and 0xff) - 128) / 128f }
-                else -> decodeFrames(frames, channelCount) {
+                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(out, channelCount) { ((arr[bi++].toInt() and 0xff) - 128) / 128f }
+                else -> decodeFrames(out, channelCount) {
                     val bits = (arr[bi].toInt() and 0xff) or ((arr[bi + 1].toInt() and 0xff) shl 8) or
                         ((arr[bi + 2].toInt() and 0xff) shl 16) or (arr[bi + 3].toInt() shl 24)
                     bi += 4; Float.fromBits(bits).clampPcm()
@@ -129,9 +138,9 @@ class AndroidAudioDecoder @Inject constructor() {
             }
         } else {
             when (encoding) {
-                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(frames, channelCount) { buffer.short / 32768f }
-                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(frames, channelCount) { ((buffer.get().toInt() and 0xff) - 128) / 128f }
-                else -> decodeFrames(frames, channelCount) { buffer.float.clampPcm() }
+                AudioFormat.ENCODING_PCM_16BIT -> decodeFrames(out, channelCount) { buffer.short / 32768f }
+                AudioFormat.ENCODING_PCM_8BIT -> decodeFrames(out, channelCount) { ((buffer.get().toInt() and 0xff) - 128) / 128f }
+                else -> decodeFrames(out, channelCount) { buffer.float.clampPcm() }
             }
         }
         buffer.position(pos + totalSamples * sampleBytes)
@@ -140,18 +149,16 @@ class AndroidAudioDecoder @Inject constructor() {
 
     private fun Float.clampPcm(): Float = if (isNaN()) 0f else coerceIn(-1f, 1f)
 
-    private inline fun decodeFrames(frames: Int, channelCount: Int, nextSample: () -> Float): FloatArray {
-        val out = FloatArray(frames)
+    private inline fun decodeFrames(out: FloatArray, channelCount: Int, nextSample: () -> Float) {
         if (channelCount == 1) {
-            for (f in 0 until frames) out[f] = nextSample()
+            for (f in out.indices) out[f] = nextSample()
         } else {
-            for (f in 0 until frames) {
+            for (f in out.indices) {
                 var sum = 0f
                 for (c in 0 until channelCount) sum += nextSample()
                 out[f] = sum / channelCount
             }
         }
-        return out
     }
 
     private fun MediaFormat.intValue(key: String, fallback: Int): Int = if (containsKey(key)) getInteger(key) else fallback

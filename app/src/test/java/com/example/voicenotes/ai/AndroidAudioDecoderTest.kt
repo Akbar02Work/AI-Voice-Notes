@@ -13,6 +13,7 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,6 +101,39 @@ class AndroidAudioDecoderTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `decodeTrack reuses equal size chunks and emits only valid samples for the last chunk`() {
+        val codec = mockk<MediaCodec>(relaxed = true)
+        val format = mockk<MediaFormat>()
+        every { format.containsKey(any()) } returns false
+        every { codec.dequeueInputBuffer(0) } returns MediaCodec.INFO_TRY_AGAIN_LATER
+        val output = ByteBuffer.allocateDirect(12).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(123).putShort(8192).putShort(16384)
+            putShort(-8192).putShort(-16384).putShort(4096)
+        }
+        every { codec.getOutputBuffer(0) } returns output
+        var index = 0
+        every { codec.dequeueOutputBuffer(any(), any()) } answers {
+            val info = firstArg<MediaCodec.BufferInfo>()
+            info.offset = 2 + index * 4
+            info.size = if (index == 2) 2 else 4
+            info.flags = if (index == 2) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
+            index++
+            0
+        }
+
+        val segments = mutableListOf<FloatArray>()
+        val segmenter = PcmSegmenter { samples, _ -> segments += samples }
+        var first: FloatArray? = null
+        decoder.decodeTrack(mockk(), codec, format) { samples, rate ->
+            if (index == 1) first = samples
+            if (index == 2) assertSame(first, samples)
+            segmenter.append(samples, rate)
+        }
+        segmenter.flush()
+        assertArrayEquals(floatArrayOf(0.25f, 0.5f, -0.25f, -0.5f, 0.125f), segments.single(), 0f)
     }
 
     @Test
